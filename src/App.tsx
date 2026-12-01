@@ -14,7 +14,7 @@ import { ThreadsPreview } from './components/ThreadsPreview';
 import { ConsoleLogs } from './components/ConsoleLogs';
 import { SessionModal } from './components/SessionModal';
 import { exportAccountWorkbook, exportAccountsConfigWorkbook, parseExcelFile } from './utils/excelUtils';
-import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp } from './utils/spintax';
+import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates } from './utils/spintax';
 import { DownloadCenter } from './components/DownloadCenter';
 import { GeneratorStudio } from './components/GeneratorStudio';
 import { AiPostStudio } from './components/AiPostStudio';
@@ -148,10 +148,12 @@ export default function App() {
       : unpostedList[0]
     : null;
 
-  // Next topic for A/B testing
-  const currentTopics = currentAccount.topics || ['信太山新地'];
-  const nextTopic = currentTopics.length > 0
-    ? currentTopics[currentAccount.currentTopicIndex % currentTopics.length]
+  // Next topic for sequential rotation
+  const currentTopicCandidates = parseTopicCandidates(
+    nextPost?.topic || (currentAccount.topics || ['信太山新地']).join(',')
+  );
+  const nextTopic = currentTopicCandidates.length > 0
+    ? currentTopicCandidates[currentAccount.currentTopicIndex % currentTopicCandidates.length]
     : undefined;
 
   // Single post execution worker
@@ -201,17 +203,25 @@ export default function App() {
       setIsStealthing(false);
     }
 
-    // 4. Topic A/B rotation & Spintax expansion
-    let activeTopic = targetPost.topic || acc.topics[0] || '信太山新地';
-    if (settings.topicAbTest && acc.topics.length > 0) {
-      activeTopic = acc.topics[acc.currentTopicIndex % acc.topics.length];
-      addLog('INFO', `[${acc.id}] 🎯【トピックA/Bテスト】今回トピック: 「${activeTopic}」を適用`);
-      // Advance topic index
+    // 4. Topic sequential rotation & Spintax expansion
+    const rawTopicSource = (targetPost.topic || '').trim() || (acc.topics || []).join(',');
+    const topicCandidates = parseTopicCandidates(rawTopicSource);
+    let activeTopic = topicCandidates[0] || '信太山新地';
+    if (settings.topicAbTest && topicCandidates.length > 1) {
+      const curIdx = acc.currentTopicIndex % topicCandidates.length;
+      activeTopic = topicCandidates[curIdx];
+      const nextIdx = (curIdx + 1) % topicCandidates.length;
+      addLog(
+        'INFO',
+        `[${acc.id}] 🎯【トピック順番ローテーション】候補 [${topicCandidates.join(', ')}] から今回「${activeTopic}」(${curIdx + 1}/${topicCandidates.length}) を順番選択（次回:「${topicCandidates[nextIdx]}」）`
+      );
       setAccounts((prev) =>
         prev.map((a) =>
-          a.id === acc.id ? { ...a, currentTopicIndex: (a.currentTopicIndex + 1) % a.topics.length } : a
+          a.id === acc.id ? { ...a, currentTopicIndex: nextIdx } : a
         )
       );
+    } else if (topicCandidates.length === 1) {
+      addLog('INFO', `[${acc.id}] 🎯 適用トピック: 「${activeTopic}」`);
     }
 
     // 5. Post text & image resolution

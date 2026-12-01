@@ -92,6 +92,88 @@ def extract_user_id(session_id):
             return p
     return ""
 
+def _extract_preferred_sessionid(cookies):
+    best_by_dom = {}
+    fallback = ""
+    for c in (cookies or []):
+        if not isinstance(c, dict) or c.get("name") != "sessionid":
+            continue
+        val = str(c.get("value") or "").strip()
+        if len(val) <= 15:
+            continue
+        dom = str(c.get("domain") or "").strip().lower()
+        if dom in (".threads.com", ".threads.net", ".instagram.com"):
+            best_by_dom[dom] = val
+        elif not fallback:
+            fallback = val
+    for pref_dom in (".threads.com", ".threads.net", ".instagram.com"):
+        if pref_dom in best_by_dom:
+            return best_by_dom[pref_dom]
+    return fallback
+
+def _prune_duplicate_auth_host_cookies(context, log_func=None):
+    if not context:
+        return False
+    try:
+        all_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+    except Exception:
+        return False
+    canonical_domains = {".threads.net", ".threads.com", ".instagram.com"}
+    has_canonical_sess = any(
+        isinstance(c, dict)
+        and c.get("name") == "sessionid"
+        and str(c.get("domain") or "").strip().lower() in canonical_domains
+        and len(str(c.get("value") or "").strip()) > 15
+        for c in all_cks
+    )
+    if not has_canonical_sess:
+        return False
+    redundant_domains = set()
+    redundant_count = 0
+    for c in all_cks:
+        if not isinstance(c, dict):
+            continue
+        nm = str(c.get("name") or "")
+        dom = str(c.get("domain") or "").strip().lower()
+        if nm in ("sessionid", "ds_user_id") and dom not in canonical_domains:
+            if any(dom == h or dom.endswith("." + h) for h in ("threads.net", "threads.com", "instagram.com")):
+                redundant_domains.add(str(c.get("domain") or ""))
+                redundant_count += 1
+    if not redundant_domains:
+        return False
+    saved_non_auth = []
+    now_ts = time.time()
+    for c in all_cks:
+        if str(c.get("domain") or "") in redundant_domains and c.get("name") not in ("sessionid", "ds_user_id"):
+            exp = c.get("expires")
+            if isinstance(exp, (int, float)) and exp != -1 and exp < now_ts:
+                continue
+            c_clean = {k: c[k] for k in ["name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"] if k in c and c[k] is not None}
+            if "sameSite" in c_clean:
+                sv = str(c_clean["sameSite"]).capitalize()
+                c_clean["sameSite"] = sv if sv in ["Strict", "Lax", "None"] else "Lax"
+            if c_clean.get("name") and c_clean.get("domain"):
+                saved_non_auth.append(c_clean)
+    cleared_ok = False
+    for r_dom in redundant_domains:
+        try:
+            context.clear_cookies(domain=r_dom)
+            cleared_ok = True
+        except Exception:
+            pass
+    if saved_non_auth and cleared_ok:
+        try:
+            context.add_cookies(saved_non_auth)
+        except Exception:
+            for sc in saved_non_auth:
+                try:
+                    context.add_cookies([sc])
+                except Exception:
+                    pass
+    if cleared_ok and log_func:
+        log_func(f"[INFO] 🛡️ 強制ログアウト防止: 重複サブドメイン認証Cookie ({redundant_count}件) を整理し正規ドメインへ統一しました。")
+    return cleared_ok
+
 def _get_current_machine_id():
     raw = "|".join([
         platform.node() or os.environ.get("COMPUTERNAME", ""),
@@ -220,8 +302,13 @@ class ProfileLauncherApp:
 
         # Chrome パス検出
         self.chrome_path = find_chrome_executable()
+        self._ai_window_proc = None
 
         self.setup_ui()
+        try:
+            self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+        except Exception:
+            pass
         self.load_from_excel_if_available()
         self.refresh_profile_list()
 
@@ -693,20 +780,21 @@ class ProfileLauncherApp:
                         cur_u = (page.url or "").lower()
                         if any(k in cur_u for k in ["/challenge/", "/checkpoint/", "auth_platform", "two_step_verification", "/accounts/suspended"]):
                             continue
-                        cookies = context.cookies(["https://www.threads.net", "https://www.instagram.com"])
-                        sess = next((c for c in cookies if c.get("name") == "sessionid" and c.get("value") and len(str(c["value"])) > 10), None)
-                        if sess:
+                        cookies = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                        sess_val = _extract_preferred_sessionid(cookies)
+                        if sess_val:
                             captured = True
+                            _prune_duplicate_auth_host_cookies(context, log_func=self.log)
+                            cookies = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                            sess_val = _extract_preferred_sessionid(cookies) or sess_val
                             portable_file = os.path.join(profile_path, "portable_session.json")
                             cookies_file = os.path.join(profile_path, "cookies.json")
                             context.storage_state(path=portable_file)
                             with open(cookies_file, "w", encoding="utf-8") as f:
                                 json.dump(cookies, f, ensure_ascii=False, indent=2)
 
-                            sess_val = sess["value"]
                             self.save_token_to_excel(name, sess_val)
-                            self.root.after(0, lambda: self.entry_sessionid.delete(0, "end"))
-                            self.root.after(0, lambda: self.entry_sessionid.insert(0, sess_val))
+                            self.root.after(0, lambda v=sess_val: self.entry_sessionid.delete(0, "end") or self.entry_sessionid.insert(0, v))
                             self.refresh_profile_list()
 
                             self.log(f"🎉 ログイン完了を自動検知！このVPSのIPで発行された正規Cookie全種（全{len(cookies)}件）を保存しました！")
@@ -794,16 +882,21 @@ class ProfileLauncherApp:
                 raw_c_list = parsed_json.get("cookies", []) if isinstance(parsed_json, dict) else (parsed_json if isinstance(parsed_json, list) else [])
                 if isinstance(parsed_json, dict) and parsed_json.get("origins"):
                     existing_origins = parsed_json.get("origins") or existing_origins
+                canonical_auth = {".threads.net", ".threads.com", ".instagram.com"}
                 for c in raw_c_list:
                     if isinstance(c, dict) and c.get("name") and c.get("value"):
                         c_dict = dict(c)
+                        cdom = str(c_dict.get("domain") or "").strip().lower()
+                        if c_dict.get("name") in ("sessionid", "ds_user_id") and cdom not in canonical_auth:
+                            continue
                         if "sameSite" in c_dict and c_dict["sameSite"] not in ["Strict", "Lax", "None"]:
                             c_dict["sameSite"] = "Lax"
                         cookies_list.append(c_dict)
-                        if c.get("name") == "sessionid":
-                            token_for_excel = str(c["value"]).strip()
-                        elif c.get("name") == "ds_user_id":
-                            uid = str(c["value"]).strip()
+                        if c_dict.get("name") == "sessionid" and len(str(c_dict["value"]).strip()) > 15:
+                            if cdom == ".threads.com" or not token_for_excel:
+                                token_for_excel = str(c_dict["value"]).strip()
+                        elif c_dict.get("name") == "ds_user_id":
+                            uid = str(c_dict["value"]).strip()
                 self.log(f"📋 【提案2】Cookie JSONから全{len(cookies_list)}件のCookieを解析・完全同期しました！")
             except Exception as je:
                 self.log(f"[WARN] JSON解析失敗、単体文字列として処理: {je}")
@@ -820,9 +913,9 @@ class ProfileLauncherApp:
 
             cookie_expires = int(time.time()) + 31536000  # 1年間有効
             domains = [
-                ".threads.net", "www.threads.net", "threads.net",
-                ".threads.com", "www.threads.com", "threads.com",
-                ".instagram.com", "www.instagram.com", "instagram.com"
+                ".threads.net",
+                ".threads.com",
+                ".instagram.com",
             ]
 
             # 既存の正規Cookie（datr/mid/ig_did/csrftoken 等）は一切消さず維持し、sessionid/ds_user_id のみ差し替え
@@ -847,6 +940,7 @@ class ProfileLauncherApp:
                         "value": str(uid),
                         "domain": d,
                         "path": "/",
+                        "httpOnly": False,
                         "secure": True,
                         "sameSite": "Lax",
                         "expires": cookie_expires
@@ -883,6 +977,7 @@ class ProfileLauncherApp:
                     lkwargs["proxy"] = proxy_cfg
                 context = p.chromium.launch_persistent_context(**lkwargs)
                 context.add_cookies(cookies_list)
+                _prune_duplicate_auth_host_cookies(context, log_func=self.log)
                 context.storage_state(path=portable_file)
                 context.close()
                 dpapi_bound = True
@@ -967,47 +1062,77 @@ class ProfileLauncherApp:
                     except Exception:
                         pass
 
-                    # 1. portable_session.json / cookies.json からCookieを完全復元
+                    # 1. portable_session.json / cookies.json から不足Cookieのみ安全に復元（既存Chrome内セッション保護）
                     pfile = os.path.join(profile_path, "portable_session.json")
                     cfile = os.path.join(profile_path, "cookies.json")
                     rebind_marker = os.path.join(profile_path, ".portable_needs_rebind")
+                    force_rebind = os.path.exists(rebind_marker)
                     injected_count = 0
-                    if os.path.exists(pfile):
+                    canonical_auth_domains = {".threads.net", ".threads.com", ".instagram.com"}
+                    try:
+                        live_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                    except Exception:
+                        live_cks = []
+                    live_sess = _extract_preferred_sessionid(live_cks)
+                    live_names = {c.get("name") for c in live_cks if c.get("value")}
+                    missing_device = any(dn not in live_names for dn in ("datr", "mid", "ig_did"))
+                    if os.path.exists(pfile) and (force_rebind or not live_sess or missing_device):
                         try:
                             with open(pfile, "r", encoding="utf-8") as f_pf:
                                 pdata = json.load(f_pf)
                             cks = pdata.get("cookies", []) if isinstance(pdata, dict) else (pdata if isinstance(pdata, list) else [])
-                            if cks:
-                                context.add_cookies(cks)
-                                injected_count = len(cks)
+                            skip_auth = bool(live_sess and not force_rebind)
+                            filtered_cks = []
+                            for c_item in cks:
+                                if not isinstance(c_item, dict) or not c_item.get("name") or not c_item.get("value"):
+                                    continue
+                                nm = c_item.get("name")
+                                dom = str(c_item.get("domain") or "").strip().lower()
+                                if skip_auth and nm in ("sessionid", "ds_user_id", "rur"):
+                                    continue
+                                if nm in ("sessionid", "ds_user_id") and dom not in canonical_auth_domains:
+                                    continue
+                                c_copy = dict(c_item)
+                                if "sameSite" in c_copy and c_copy["sameSite"] not in ["Strict", "Lax", "None"]:
+                                    c_copy["sameSite"] = "Lax"
+                                filtered_cks.append(c_copy)
+                            if filtered_cks:
+                                context.add_cookies(filtered_cks)
+                                injected_count = len(filtered_cks)
                         except Exception as ex:
                             self.log(f"[DEBUG] pfile restore: {ex}")
-                    if os.path.exists(rebind_marker):
+                    if force_rebind and os.path.exists(rebind_marker):
                         try:
                             os.remove(rebind_marker)
                         except Exception:
                             pass
 
+                    try:
+                        live_cks_after = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                    except Exception:
+                        live_cks_after = []
+                    live_sess_after = _extract_preferred_sessionid(live_cks_after)
+
                     raw_token = self.entry_sessionid.get().strip()
-                    if raw_token and not raw_token.startswith("ここに"):
+                    if not live_sess_after and raw_token and not raw_token.startswith("ここに"):
                         token = clean_session_id_token(raw_token)
                         uid = extract_user_id(token)
                         cookie_expires = int(time.time()) + 31536000
-                        domains = [".threads.net", "www.threads.net", "threads.net", ".instagram.com", "www.instagram.com", "instagram.com"]
+                        domains = [".threads.net", ".threads.com", ".instagram.com"]
+                        to_add = []
                         for d in domains:
-                            try:
-                                context.add_cookies([
-                                    {"name": "sessionid", "value": token, "domain": d, "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "expires": cookie_expires}
-                                ])
-                                if uid:
-                                    context.add_cookies([
-                                        {"name": "ds_user_id", "value": str(uid), "domain": d, "path": "/", "secure": True, "sameSite": "Lax", "expires": cookie_expires}
-                                    ])
-                            except Exception:
-                                pass
+                            to_add.append({"name": "sessionid", "value": token, "domain": d, "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "expires": cookie_expires})
+                            if uid:
+                                to_add.append({"name": "ds_user_id", "value": str(uid), "domain": d, "path": "/", "httpOnly": False, "secure": True, "sameSite": "Lax", "expires": cookie_expires})
+                        try:
+                            context.add_cookies(to_add)
+                        except Exception:
+                            pass
+
+                    _prune_duplicate_auth_host_cookies(context, log_func=self.log)
 
                     if injected_count > 0:
-                        self.log(f"🍪 保存済みCookie（全{injected_count}件）をChromeへ注入しました！")
+                        self.log(f"🍪 保存済みCookie（全{injected_count}件）をChromeへ安全に復元しました！")
 
                     page = context.pages[0] if context.pages else context.new_page()
                     page.goto(url, wait_until="domcontentloaded", timeout=45000)
@@ -1024,20 +1149,20 @@ class ProfileLauncherApp:
                             if any(k in cur_u for k in ["/challenge/", "/checkpoint/", "auth_platform", "two_step_verification", "/accounts/suspended"]):
                                 time.sleep(1.5)
                                 continue
-                            cur_cks = context.cookies(["https://www.threads.net", "https://www.instagram.com"])
-                            sess = next((c for c in cur_cks if c.get("name") == "sessionid" and c.get("value") and len(str(c["value"])) > 15), None)
-                            if sess:
-                                cur_val = str(sess["value"]).strip()
-                                if cur_val != last_detected:
-                                    last_detected = cur_val
-                                    # 永続保存
-                                    context.storage_state(path=pfile)
-                                    with open(cfile, "w", encoding="utf-8") as cf:
-                                        json.dump(cur_cks, cf, ensure_ascii=False, indent=2)
-                                    self.save_token_to_excel(name, cur_val)
-                                    self.root.after(0, lambda v=cur_val: self.entry_sessionid.delete(0, "end") or self.entry_sessionid.insert(0, v))
-                                    self.root.after(0, self.refresh_profile_list)
-                                    self.log(f"🎉 ログイン/最新セッション検知！Cookie全{len(cur_cks)}件をプロファイル＆Excelへ即時保存しました！")
+                            cur_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                            cur_val = _extract_preferred_sessionid(cur_cks)
+                            if cur_val and cur_val != last_detected:
+                                last_detected = cur_val
+                                _prune_duplicate_auth_host_cookies(context, log_func=None)
+                                cur_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+                                # 永続保存
+                                context.storage_state(path=pfile)
+                                with open(cfile, "w", encoding="utf-8") as cf:
+                                    json.dump(cur_cks, cf, ensure_ascii=False, indent=2)
+                                self.save_token_to_excel(name, cur_val)
+                                self.root.after(0, lambda v=cur_val: self.entry_sessionid.delete(0, "end") or self.entry_sessionid.insert(0, v))
+                                self.root.after(0, self.refresh_profile_list)
+                                self.log(f"🎉 ログイン/最新セッション検知！Cookie全{len(cur_cks)}件をプロファイル＆Excelへ即時保存しました！")
                         except Exception:
                             pass
                         time.sleep(1.5)
@@ -1088,17 +1213,77 @@ class ProfileLauncherApp:
             "--lang=ja-JP",
             "--disable-session-crashed-bubble",
             "--hide-crash-restore-bubble",
+            "--disable-features=InfiniteSessionRestore",
             "--window-size=1180,820",
             "https://gemini.google.com/app",
         ]
         try:
-            subprocess.Popen(cmd)
+            self._ai_window_proc = subprocess.Popen(cmd)
             self.log("🧠 AI専用Window (chrome_profiles/_ai_window, CDP:9333) を固定ウィンドウとして起動しました！")
             self.log("💡 アカウント用プロファイル窓とは完全に分離されています。Web AIにログインしてご利用ください。")
             self.refresh_profile_list()
         except Exception as e_ai:
             self.log(f"❌ AI専用Window起動エラー: {e_ai}")
             messagebox.showerror("起動エラー", f"AI専用Windowを起動できませんでした:\n{e_ai}")
+
+    def close_fixed_ai_window(self):
+        import urllib.request
+        ai_prof_dir = os.path.join(PROFILES_DIR, "_ai_window")
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:9333/json/list", timeout=1.2) as res:
+                targets = json.loads(res.read().decode("utf-8", errors="ignore") or "[]")
+            if isinstance(targets, list):
+                for t in targets:
+                    tid = t.get("id") if isinstance(t, dict) else None
+                    if tid:
+                        try:
+                            urllib.request.urlopen(f"http://127.0.0.1:9333/json/close/{tid}", timeout=1.0).close()
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        if self._ai_window_proc is not None:
+            try:
+                if self._ai_window_proc.poll() is None:
+                    if sys.platform == "win32":
+                        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                        subprocess.run(["taskkill", "/PID", str(self._ai_window_proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, creationflags=cf)
+                    else:
+                        self._ai_window_proc.terminate()
+            except Exception:
+                pass
+            self._ai_window_proc = None
+        if sys.platform == "win32":
+            try:
+                cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                ps_script = (
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                    "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' OR Name='msedge.exe'\" "
+                    "| Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"
+                )
+                res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=4, creationflags=cf)
+                raw = (res.stdout or "").strip()
+                if raw:
+                    items = json.loads(raw)
+                    if isinstance(items, dict):
+                        items = [items]
+                    for it in (items or []):
+                        cmd_s = str(it.get("CommandLine") or "").replace("/", "\\").lower()
+                        pid = it.get("ProcessId")
+                        if pid and (("\\chrome_profiles\\_ai_window" in cmd_s and "--user-data-dir=" in cmd_s) or "--remote-debugging-port=9333" in cmd_s):
+                            subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, creationflags=cf)
+            except Exception:
+                pass
+
+    def on_closing(self):
+        try:
+            self.close_fixed_ai_window()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
 
     def open_profile_folder(self):
         name = self.entry_name.get().strip()
@@ -1144,9 +1329,10 @@ class ProfileLauncherApp:
                 elif "備考" in h: notes_col = idx
 
             exists = False
+            norm_acc = account_name.lstrip("@").strip().lower()
             for row in range(2, ws.max_row + 1):
-                cur_id = str(ws.cell(row=row, column=id_col).value or "").strip().lstrip("@")
-                if cur_id == account_name.lstrip("@"):
+                cur_id = str(ws.cell(row=row, column=id_col).value or "").strip().lstrip("@").lower()
+                if cur_id == norm_acc:
                     ws.cell(row=row, column=sess_col, value=token)
                     ws.cell(row=row, column=stat_col, value="有効")
                     ws.cell(row=row, column=notes_col, value="アカウントIDプロファイル自動管理")
@@ -1178,8 +1364,10 @@ class ProfileLauncherApp:
         messagebox.showinfo("完了", f"「アカウント情報.xlsx」に @{name} を登録しました！")
 
 def main():
+    import atexit
     root = tk.Tk()
     app = ProfileLauncherApp(root)
+    atexit.register(app.close_fixed_ai_window)
     root.mainloop()
 
 if __name__ == "__main__":

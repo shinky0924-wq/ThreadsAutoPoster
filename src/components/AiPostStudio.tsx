@@ -9,11 +9,12 @@ import {
   AI_ENGINES_META,
   AI_LOGIN_FREE_ENGINES,
   AI_PROMPT_SECTION_META,
-  FIXED_AI_SYSTEM_PROMPT,
   createDefaultAiPostConfig,
   createDefaultAiPromptSections,
   parseAiEngineList,
   getAiFailoverChainPreview,
+  parseAiThemeHierarchy,
+  formatFirstAutoThemePreview,
 } from '../utils/spintax';
 import {
   Bot,
@@ -34,7 +35,6 @@ import {
   EyeOff,
   CheckCircle2,
   AlertCircle,
-  Lock,
   RotateCcw,
   FileText,
 } from 'lucide-react';
@@ -51,14 +51,18 @@ interface AiPostStudioProps {
 }
 
 const SECTION_BADGE_STYLES: Record<keyof AiPromptSections, string> = {
+  intro: 'bg-orange-950/70 text-orange-200 border-orange-700/70',
+  role: 'bg-violet-950/70 text-violet-200 border-violet-700/70',
   character: 'bg-blue-950/70 text-blue-200 border-blue-700/70',
   target: 'bg-sky-950/70 text-sky-200 border-sky-700/70',
-  usp: 'bg-teal-950/70 text-teal-200 border-teal-700/70',
+  purpose: 'bg-fuchsia-950/70 text-fuchsia-200 border-fuchsia-700/70',
+  knowledgeDb: 'bg-teal-950/70 text-teal-200 border-teal-700/70',
   theme: 'bg-indigo-950/70 text-indigo-200 border-indigo-700/70',
   cta: 'bg-emerald-950/70 text-emerald-200 border-emerald-700/70',
   toneRule: 'bg-amber-950/70 text-amber-200 border-amber-700/70',
-  prompt: 'bg-violet-950/70 text-violet-200 border-violet-700/70',
-  samples: 'bg-pink-950/70 text-pink-200 border-pink-700/70',
+  postConditions: 'bg-cyan-950/70 text-cyan-200 border-cyan-700/70',
+  creationInstruction: 'bg-violet-950/70 text-violet-200 border-violet-700/70',
+  selectionPolicy: 'bg-purple-950/70 text-purple-200 border-purple-700/70',
   ngRules: 'bg-rose-950/70 text-rose-200 border-rose-700/70',
   outputRule: 'bg-slate-800/90 text-slate-200 border-slate-600/70',
 };
@@ -110,19 +114,33 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
     (e) => !AI_LOGIN_FREE_ENGINES.includes(e.id)
   );
 
+  const parsedThemeGroups = useMemo(
+    () => parseAiThemeHierarchy(sections.theme || ''),
+    [sections.theme]
+  );
+
+  const parsedThemeTotalItems = useMemo(
+    () =>
+      parsedThemeGroups.reduce(
+        (acc, g) => acc + (g.items.length > 0 ? g.items.length : 1),
+        0
+      ),
+    [parsedThemeGroups]
+  );
+
   const compiledPromptPreview = useMemo(() => {
-    const blocks: string[] = [FIXED_AI_SYSTEM_PROMPT];
+    const blocks: string[] = [];
     AI_PROMPT_SECTION_META.forEach((sec) => {
-      const val = (sections[sec.key] || '').trim();
+      let val = (sections[sec.key] || '').trim();
+      if (sec.key === 'theme' && parsedThemeGroups.length > 0) {
+        val = formatFirstAutoThemePreview(parsedThemeGroups);
+      }
       if (val) {
-        blocks.push(`【${sec.label}】\n${val}`);
+        blocks.push(sec.wrapHeader === false ? val : `【${sec.label}】\n${val}`);
       }
     });
-    if ((config.memo || '').trim()) {
-      blocks.push(`【メモ】\n${config.memo.trim()}`);
-    }
     return blocks.join('\n\n');
-  }, [sections, config.memo]);
+  }, [sections, parsedThemeGroups]);
 
   const toggleEngineInList = (engId: string) => {
     const current = parseAiEngineList(config.engine);
@@ -142,7 +160,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
     setConfig({
       ...config,
       promptSections: nextSections,
-      ...(key === 'prompt' ? { promptTemplate: val } : {}),
+      ...(key === 'creationInstruction' ? { promptTemplate: val } : {}),
     });
   };
 
@@ -151,7 +169,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
     setConfig({
       ...config,
       promptSections: def,
-      promptTemplate: def.prompt,
+      promptTemplate: def.creationInstruction,
     });
   };
 
@@ -219,7 +237,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
               </span>
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              固定ポスト（基本・各テーマシート）とは独立したスケジュール＆10項目【】プロンプトで動作します。
+              固定ポスト（基本・各テーマシート）とは独立したスケジュール＆{AI_PROMPT_SECTION_META.length}項目構造化プロンプト（編集可能な固定プロンプト含む）で動作します。
               <span className="text-indigo-300 font-semibold">
                 「AI専用ウィンドウ連携 = 1 (ON)」
               </span>
@@ -261,12 +279,12 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
         )}
       </div>
 
-      {/* Fixed System Prompt Display (先頭固定プロンプト) */}
-      <div className="bg-zinc-900 border border-violet-900/60 rounded-xl p-4 space-y-2">
+      {/* 送信プロンプトプレビュー（AI送信順・非空項目のみ送信） */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-2">
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
-            <Lock className="w-3.5 h-3.5" />
-            <span>固定プロンプト（AI生成時に必ず先頭へ送信）</span>
+          <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-300">
+            <FileText className="w-3.5 h-3.5" />
+            <span>AIへ送信するプロンプト（下の非空項目を上から順番に送信）</span>
           </div>
           <button
             type="button"
@@ -277,16 +295,17 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
             <span>{showCompiledPreview ? '送信全体プレビューを閉じる' : 'AIへ実際に送るプロンプト全体を見る'}</span>
           </button>
         </div>
-        <pre className="text-[11px] leading-relaxed text-zinc-200 bg-zinc-950 border border-zinc-800 rounded-lg p-3 whitespace-pre-wrap font-sans">
-          {FIXED_AI_SYSTEM_PROMPT}
-        </pre>
         {showCompiledPreview && (
           <div className="pt-1">
             <div className="text-[11px] font-semibold text-amber-300 mb-1">
-              送信全体プレビュー（固定プロンプト ＋ 下の非空【】項目）:
+              送信全体プレビュー（下の非空項目のみ・上から順に結合
+              {parsedThemeGroups.length > 0
+                ? ` / 自動テーマ順番: ${parsedThemeGroups.length}テーマ・計${parsedThemeTotalItems}項目から1件目を表示`
+                : ''}
+              ）:
             </div>
             <pre className="text-[11px] leading-relaxed text-emerald-200/90 bg-black/70 border border-emerald-900/60 rounded-lg p-3 whitespace-pre-wrap font-sans max-h-72 overflow-y-auto">
-              {compiledPromptPreview}
+              {compiledPromptPreview || '（入力済みのプロンプト項目がありません）'}
             </pre>
           </div>
         )}
@@ -630,18 +649,35 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Excel Row 7: コミュニティまたはトピック */}
+        <div className="pt-3 border-t border-zinc-800/80 text-xs">
+          <label className="block text-teal-300 font-semibold mb-1 flex items-center gap-1.5">
+            <span>コミュニティまたはトピック（AIポスト投稿時にアカウント名横へ自動設定・シート7行目）</span>
+          </label>
+          <input
+            type="text"
+            value={config.topic || ''}
+            onChange={(e) => setConfig({ ...config, topic: e.target.value })}
+            placeholder="例: 信太山新地, 大阪求人（複数時は「,」区切りで順番切替／空欄時は設定なし）"
+            className="w-full px-3 py-2 bg-zinc-950 border border-teal-800/60 rounded-lg text-zinc-100 focus:outline-none focus:border-teal-500"
+          />
+          <p className="text-[10px] text-zinc-400 mt-1">
+            AIポスト専用のコミュニティ/トピック欄です（「○○,○○,○○」のようにカンマ「,」で区切ると投稿ごとに1番目から順番で切り替わります／空欄時は設定なし）。
+          </p>
+        </div>
       </div>
 
-      {/* 10-Row Structured Prompt Table matching Excel Rows 7-17 */}
+      {/* 14-Row Structured Prompt Table matching Excel Rows 9-22 */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
         <div className="flex items-center justify-between flex-wrap gap-2 px-4 py-3 bg-indigo-950/80 border-b border-indigo-900">
           <div>
             <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              プロンプト項目 (【】付送信) — AIポストシート 7〜17行目と完全同期
+              プロンプト項目 (AI送信順) — AIポストシート 8〜{8 + AI_PROMPT_SECTION_META.length}行目と完全同期
             </h4>
             <p className="text-[11px] text-indigo-200/80 mt-0.5">
-              入力されている項目だけが「【項目名】内容」として固定プロンプトの下へ順番に送信されます（空欄項目は省略）。
+              入力されている項目だけが上からAIへ渡す順番どおりに送信されます（固定プロンプト欄も含め空欄にすれば省略／複数テーマ時は毎回1項目のみ自動抽出）。
             </p>
           </div>
           <button
@@ -658,8 +694,8 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-indigo-950/60 text-indigo-100 border-b border-zinc-800">
-                <th className="py-2.5 px-3 w-44 font-bold">
-                  プロンプト項目 (【】付送信)
+                <th className="py-2.5 px-3 w-48 font-bold">
+                  プロンプト項目 (AI送信順)
                 </th>
                 <th className="py-2.5 px-3 font-bold">
                   AIへ送る設定内容 (ここを編集)
@@ -679,6 +715,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
                       <span
                         className={`inline-block px-2.5 py-1 rounded-md border text-[11px] font-bold ${SECTION_BADGE_STYLES[sec.key]}`}
                       >
+                        <span className="font-mono opacity-75 mr-1">{sec.num}</span>
                         {sec.label}
                       </span>
                       <div className="text-[10px] text-zinc-500 mt-1.5 lg:hidden">
@@ -692,9 +729,18 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
                         onChange={(e) =>
                           updateSectionValue(sec.key, e.target.value)
                         }
-                        placeholder={`【${sec.label}】を設定（空欄なら送信時に省略）`}
+                        placeholder={
+                          sec.wrapHeader === false
+                            ? `${sec.label}を設定（先頭にそのまま送信／空欄なら省略）`
+                            : `【${sec.label}】を設定（空欄なら送信時に省略）`
+                        }
                         className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-100 text-xs leading-relaxed focus:outline-none focus:border-indigo-500 resize-y"
                       />
+                      {sec.key === 'theme' && parsedThemeGroups.length > 0 && (
+                        <div className="mt-1.5 text-[11px] text-emerald-300/95 bg-emerald-950/40 border border-emerald-800/60 rounded px-2.5 py-1.5">
+                          自動順番ループ検出: {parsedThemeGroups.length}テーマ・計{parsedThemeTotalItems}項目（ラウンドロビンで毎回1項目のみAIへ送信）
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3 text-[11px] text-zinc-400 leading-relaxed hidden lg:table-cell">
                       {sec.description}
@@ -707,16 +753,16 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
         </div>
       </div>
 
-      {/* Optional Spot Instruction & Generation History (Excel Row 19+) */}
+      {/* Optional Spot Instruction & Generation History (Excel Row 21+) */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-              生成ポスト履歴 ＆ 個別指示（AIポストシート 19行目〜）
+              生成ポスト履歴 ＆ 個別指示（AIポストシート {10 + AI_PROMPT_SECTION_META.length}行目〜）
             </h4>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              上の10項目が設定されていれば追加指示なしでも自動生成＆投稿でき、生成された文章と使用エンジンはここに自動記録されます。
+              上の各項目が設定されていれば追加指示なしでも自動生成＆投稿でき、生成された文章と使用エンジンはここに自動記録されます。
             </p>
           </div>
         </div>
@@ -729,14 +775,14 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
             type="text"
             value={newPrompt}
             onChange={(e) => setNewPrompt(e.target.value)}
-            placeholder="個別追加テーマ / 指示 (任意・空のままでも上の10項目で自動稼働します)"
+            placeholder="個別追加テーマ / 指示 (任意・空のままでも上の設定項目で自動稼働します)"
             className="md:col-span-6 px-3 py-1.5 bg-zinc-900 border border-zinc-700 rounded-lg text-white focus:outline-none focus:border-indigo-500"
           />
           <input
             type="text"
             value={newPromptTopic}
             onChange={(e) => setNewPromptTopic(e.target.value)}
-            placeholder="トピック (任意)"
+            placeholder="トピック (任意 / 「,」で順番切替)"
             className="md:col-span-2 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700 rounded-lg text-white focus:outline-none focus:border-indigo-500"
           />
           <input
@@ -777,7 +823,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
                     <div className="flex flex-col items-center gap-1">
                       <AlertCircle className="w-4 h-4 text-zinc-600" />
                       <span>
-                        履歴はまだありません（有効にすると上の10項目をもとに自動生成・投稿＆ここへ記録されます）
+                        履歴はまだありません（有効にすると上の設定項目をもとに自動生成・投稿＆ここへ記録されます）
                       </span>
                     </div>
                   </td>

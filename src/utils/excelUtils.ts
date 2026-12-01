@@ -129,7 +129,7 @@ function triggerBrowserExcelDownload(buffer: ArrayBuffer, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-async function buildStyledAccountWorkbook(
+export async function buildStyledAccountWorkbook(
   account: AccountInfo,
   posts: PostItem[],
   _dailySlots?: DailyGreetingSlot[]
@@ -374,7 +374,7 @@ async function buildStyledAccountWorkbook(
 
   // 2. AIポスト専用シート（固定ポストとは完全別管理・画像レイアウト完全準拠 A:E構成）
   const aiWs = wb.addWorksheet('AIポスト', {
-    views: [{ state: 'frozen', ySplit: 7, showGridLines: true }],
+    views: [{ state: 'frozen', ySplit: 8, showGridLines: true }],
   });
   populateAiPostWorksheet(aiWs, account.aiPostConfig, account.aiPostHistory);
 
@@ -389,7 +389,7 @@ export function populateAiPostWorksheet(
   const aiCfg = createDefaultAiPostConfig(rawAiConfig);
   const aiSections = createDefaultAiPromptSections(aiCfg.promptSections);
 
-  aiWs.views = [{ state: 'frozen', ySplit: 7, showGridLines: true }];
+  aiWs.views = [{ state: 'frozen', ySplit: 8, showGridLines: true }];
   aiWs.columns = [
     { width: 24 },
     { width: 28 },
@@ -565,43 +565,78 @@ export function populateAiPostWorksheet(
     };
   }
 
-  // Row 7: 構造化プロンプト見出し (A7 | B7:C7 | D7:E7)
+  // Row 7: Threads投稿時設定（コミュニティまたはトピック）
   aiWs.mergeCells('B7:C7');
   aiWs.mergeCells('D7:E7');
   const ar7 = aiWs.getRow(7);
-  ar7.height = 26;
-  const r7Items: Array<{ col: number; text: string }> = [
-    { col: 1, text: 'プロンプト項目 (【】付送信)' },
+  ar7.height = 30;
+  const cTpLbl = ar7.getCell(1);
+  cTpLbl.value = 'コミュニティまたはトピック';
+  cTpLbl.fill = solidFill('FF0F766E');
+  cTpLbl.font = hdrFont;
+  cTpLbl.border = gridThinBorder;
+  cTpLbl.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+  const cTpVal = ar7.getCell(2);
+  cTpVal.value = aiCfg.topic || '';
+  cTpVal.font = valNormalFont;
+  cTpVal.numFmt = '@';
+  cTpVal.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  for (let c = 2; c <= 3; c++) {
+    ar7.getCell(c).fill = solidFill('FFF0FDFA');
+    ar7.getCell(c).border = gridThinBorder;
+  }
+
+  const cTpDesc = ar7.getCell(4);
+  cTpDesc.value = 'Threads投稿時にアカウント名横へ自動設定（複数時は「,」区切りで順番切替／空欄時は設定なし）';
+  cTpDesc.font = secDescFont;
+  cTpDesc.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  for (let c = 4; c <= 5; c++) {
+    ar7.getCell(c).fill = solidFill('FFFFFFFF');
+    ar7.getCell(c).border = gridThinBorder;
+  }
+
+  // Row 8: 構造化プロンプト見出し (A8 | B8:C8 | D8:E8)
+  aiWs.mergeCells('B8:C8');
+  aiWs.mergeCells('D8:E8');
+  const ar8 = aiWs.getRow(8);
+  ar8.height = 26;
+  const r8Items: Array<{ col: number; text: string }> = [
+    { col: 1, text: 'プロンプト項目 (AI送信順)' },
     { col: 2, text: 'AIへ送る設定内容 (ここを編集)' },
     { col: 4, text: '各項目の説明' },
   ];
-  r7Items.forEach((it) => {
-    const c = ar7.getCell(it.col);
+  r8Items.forEach((it) => {
+    const c = ar8.getCell(it.col);
     c.value = it.text;
     c.font = hdrFont;
     c.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   });
   for (let c = 1; c <= 5; c++) {
-    ar7.getCell(c).fill = aiTblIndigoHdr;
-    ar7.getCell(c).border = topPurpleBorder;
+    ar8.getCell(c).fill = aiTblIndigoHdr;
+    ar8.getCell(c).border = topPurpleBorder;
   }
 
-  // Rows 8-17: 10項目プロンプトテーブル (キャラ設定 〜 出力ルール)
+  // Rows 9-22: 14項目プロンプトテーブル (00 導入文 〜 13 出力ルール / AI送信順)
   const sectionPalette: Array<{ left: string; mid: string }> = [
-    { left: 'FFE0EAFF', mid: 'FFF5F8FF' }, // キャラ設定
-    { left: 'FFE0F2FE', mid: 'FFF0F9FF' }, // ターゲット層
-    { left: 'FFCCFBF1', mid: 'FFF0FDFA' }, // 自店の強み・アピールポイント（USP）
-    { left: 'FFE0E7FF', mid: 'FFEEF2FF' }, // 投稿テーマ（切り口）
-    { left: 'FFDCFCE7', mid: 'FFF0FDF4' }, // 具体的なCTA（行動喚起）
-    { left: 'FFFEF3C7', mid: 'FFFFFBEB' }, // 口調・文体ルール
-    { left: 'FFEDE9FE', mid: 'FFF5F3FF' }, // プロンプト
-    { left: 'FFFCE7F3', mid: 'FFFDF2F8' }, // お手本サンプル
-    { left: 'FFFFE4E6', mid: 'FFFFF1F2' }, // NGルール
-    { left: 'FFF1F5F9', mid: 'FFF8FAFC' }, // 出力ルール
+    { left: 'FFFFEDD5', mid: 'FFFFF7ED' }, // 00 導入文
+    { left: 'FFEDE9FE', mid: 'FFF5F3FF' }, // 01 あなたの役割
+    { left: 'FFE0EAFF', mid: 'FFF5F8FF' }, // 02 キャラ設定
+    { left: 'FFE0F2FE', mid: 'FFF0F9FF' }, // 03 ターゲット層
+    { left: 'FFFAE8FF', mid: 'FFFDF4FF' }, // 04 ポストの目的
+    { left: 'FFCCFBF1', mid: 'FFF0FDFA' }, // 05 アカウント知識DB
+    { left: 'FFE0E7FF', mid: 'FFEEF2FF' }, // 06 投稿テーマ（切り口）
+    { left: 'FFDCFCE7', mid: 'FFF0FDF4' }, // 07 具体的なCTA（行動喚起）
+    { left: 'FFFEF3C7', mid: 'FFFFFBEB' }, // 08 口調・文体ルール
+    { left: 'FFE0F7FA', mid: 'FFF0FDFF' }, // 09 今回のポスト条件・依頼内容
+    { left: 'FFEDE9FE', mid: 'FFF5F3FF' }, // 10 ポスト作成指示
+    { left: 'FFF3E8FF', mid: 'FFFAF5FF' }, // 11 作成方針（自動選定）
+    { left: 'FFFFE4E6', mid: 'FFFFF1F2' }, // 12 NGルール
+    { left: 'FFF1F5F9', mid: 'FFF8FAFC' }, // 13 出力ルール
   ];
 
   AI_PROMPT_SECTION_META.forEach((secDef, idx) => {
-    const rNum = 8 + idx;
+    const rNum = 9 + idx;
     const row = aiWs.getRow(rNum);
     aiWs.mergeCells(`B${rNum}:C${rNum}`);
     aiWs.mergeCells(`D${rNum}:E${rNum}`);
@@ -634,16 +669,23 @@ export function populateAiPostWorksheet(
       row.getCell(c).border = gridThinBorder;
     }
 
-    row.height = Math.max(42, estimateRowHeight(secVal, 44, 42, 130));
+    row.height = Math.max(
+      44,
+      estimateRowHeight(secVal, 42, 44, 180),
+      estimateRowHeight(secDef.description, 44, 44, 120)
+    );
   });
 
-  // Row 18 spacer & Row 19+: AI生成ポスト履歴ログ（過去互換・実績記録用）
-  aiWs.getRow(18).height = 12;
+  // Row 23 spacer & Row 24+: AI生成ポスト履歴ログ（過去互換・実績記録用）
+  const spacerRowNum = 9 + AI_PROMPT_SECTION_META.length;
+  const histHdrRowNum = spacerRowNum + 1;
+  const histStartRowNum = histHdrRowNum + 1;
+  aiWs.getRow(spacerRowNum).height = 12;
   const histHdrs = ['ID', '生成されたポスト文章', '使用AIエンジン', 'ステータス', '投稿完了日時 / エラー'];
-  const ar19 = aiWs.getRow(19);
-  ar19.height = 24;
+  const arHistHdr = aiWs.getRow(histHdrRowNum);
+  arHistHdr.height = 24;
   histHdrs.forEach((lbl, idx) => {
-    const c = ar19.getCell(idx + 1);
+    const c = arHistHdr.getCell(idx + 1);
     c.value = lbl;
     c.fill = aiTblIndigoHdr;
     c.font = hdrFont;
@@ -652,9 +694,9 @@ export function populateAiPostWorksheet(
   });
 
   const historyRows: AiPostHistoryItem[] = [...(rawAiHistory || [])];
-  const histEndRow = Math.max(19 + historyRows.length + 10, 34);
-  for (let rIdx = 20; rIdx <= histEndRow; rIdx++) {
-    const hIdx = rIdx - 20;
+  const histEndRow = Math.max(histHdrRowNum + historyRows.length + 10, histStartRowNum + 14);
+  for (let rIdx = histStartRowNum; rIdx <= histEndRow; rIdx++) {
+    const hIdx = rIdx - histStartRowNum;
     const item = hIdx < historyRows.length ? historyRows[hIdx] : null;
     const row = aiWs.getRow(rIdx);
     const baseFill = rIdx % 2 === 0 ? oddFill : evenFill;
@@ -700,7 +742,7 @@ export function populateAiPostWorksheet(
     ],
   });
   aiWs.addConditionalFormatting({
-    ref: 'D20:D300',
+    ref: `D${histStartRowNum}:D300`,
     rules: [
       { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"投稿完了"'], style: { fill: greenFill, font: greenFont } },
       { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"投稿完了(削除済)"'], style: { fill: greenFill, font: greenFont } },
@@ -1100,6 +1142,7 @@ export async function parseExcelFile(
                 else if (lbl.includes('フォールバック')) cfg.fallbackCandidates = v;
                 else if (lbl.includes('ウィンドウ')) cfg.aiWindowSync = !['0', 'off', 'OFF', 'false', '無効', 'なし'].includes(v);
                 else if (lbl.includes('APIキー') || lbl.includes('接続URL') || lbl.includes('URL')) cfg.apiKeyOrUrl = v;
+                else if (lbl.includes('コミュニティ') || lbl.includes('トピック')) cfg.topic = v;
               });
             };
 
@@ -1110,33 +1153,56 @@ export async function parseExcelFile(
               applyHeaderPair(rawRows[2] || [], rawRows[3] || []);
             }
 
-            // 10項目構造化プロンプト (キャラ設定 / ターゲット層 / 自店の強み・USP / 投稿テーマ / 具体的なCTA / 口調・文体ルール / プロンプト / お手本サンプル / NGルール / 出力ルール)
+            // 14項目構造化プロンプト (00 導入文 〜 13 出力ルール) + Row 7 コミュニティまたはトピック
             const sections: AiPromptSections = createDefaultAiPromptSections();
             const labelToKey: Record<string, keyof AiPromptSections> = {
+              '導入文': 'intro',
+              '導入文（固定プロンプト）': 'intro',
+              '固定プロンプト（冒頭指示）': 'intro',
+              '固定プロンプト(冒頭指示)': 'intro',
+              '固定プロンプト（冒頭）': 'intro',
+              '固定プロンプト': 'intro',
+              '冒頭指示': 'intro',
+              'あなたの役割': 'role',
+              '役割': 'role',
               'キャラ設定': 'character',
               'ターゲット層': 'target',
-              '自店の強み・アピールポイント（USP）': 'usp',
-              '自店の強み・アピールポイント(USP)': 'usp',
+              'ポストの目的': 'purpose',
+              '投稿の目的': 'purpose',
+              'アカウント知識DB': 'knowledgeDb',
+              'アカウント知識ＤＢ': 'knowledgeDb',
+              '自店の強み・アピールポイント（USP）': 'knowledgeDb',
+              '自店の強み・アピールポイント(USP)': 'knowledgeDb',
               '投稿テーマ（切り口）': 'theme',
               '投稿テーマ(切り口)': 'theme',
               '具体的なCTA（行動喚起）': 'cta',
               '具体的なCTA(行動喚起)': 'cta',
-              '投稿の目的': 'cta',
               '口調・文体ルール': 'toneRule',
-              'プロンプト': 'prompt',
-              'お手本サンプル': 'samples',
+              '今回のポスト条件・依頼内容': 'postConditions',
+              '今回のポスト条件': 'postConditions',
+              '依頼内容': 'postConditions',
+              'ポスト作成指示': 'creationInstruction',
+              'プロンプト': 'creationInstruction',
+              '作成方針（自動選定）': 'selectionPolicy',
+              '作成方針(自動選定)': 'selectionPolicy',
+              '作成方針': 'selectionPolicy',
               'NGルール': 'ngRules',
               '出力ルール': 'outputRule',
             };
             let foundSectionRows = false;
-            for (let r = 4; r < Math.min(25, rawRows.length); r++) {
+            for (let r = 4; r < Math.min(34, rawRows.length); r++) {
               const row = rawRows[r] || [];
               const rowJoined = row.map((c) => String(c ?? '').trim()).join(' ');
-              if (rowJoined.includes('生成されたポスト') || rowJoined.includes('AI指示プロンプト・テーマ')) {
-                break;
+              if (rowJoined.includes('生成されたポスト') || rowJoined.includes('AI指示プロンプト・テーマ') || rowJoined.includes('プロンプト項目')) {
+                continue;
               }
-              const kLbl = String(row[0] ?? '').trim();
-              const secKey = labelToKey[kLbl];
+              const rawLbl = String(row[0] ?? '').trim();
+              if ((rawLbl.includes('コミュニティ') || rawLbl.includes('トピック')) && !rawLbl.includes('案内') && !rawLbl.includes('ガイド')) {
+                cfg.topic = row[1] !== undefined && row[1] !== null ? String(row[1]).trim() : '';
+                continue;
+              }
+              const kLbl = rawLbl.replace(/^\d{1,2}[\s　.．:：\-]+/, '').trim();
+              const secKey = labelToKey[rawLbl] || labelToKey[kLbl];
               if (secKey) {
                 foundSectionRows = true;
                 const valB = row[1] !== undefined && row[1] !== null ? String(row[1]).trim() : '';
@@ -1145,12 +1211,12 @@ export async function parseExcelFile(
             }
             if (foundSectionRows) {
               cfg.promptSections = sections;
-              if (sections.prompt) cfg.promptTemplate = sections.prompt;
+              if (sections.creationInstruction) cfg.promptTemplate = sections.creationInstruction;
             }
 
             const aiHistory: AiPostHistoryItem[] = [];
             let tblHdrIdx = -1;
-            for (let r = 2; r < Math.min(30, rawRows.length); r++) {
+            for (let r = 2; r < Math.min(35, rawRows.length); r++) {
               const rowArr = (rawRows[r] || []).map((c) => String(c ?? '').trim());
               const rowStr = rowArr.join(' ');
               if (rowStr.includes('生成されたポスト') || rowStr.includes('AI指示プロンプト・テーマ')) {
@@ -1173,6 +1239,12 @@ export async function parseExcelFile(
               for (let r = tblHdrIdx + 1; r < rawRows.length; r++) {
                 const row = rawRows[r];
                 if (!row) continue;
+                const rawLbl0 = String(row[0] ?? '').trim();
+                const kLbl0 = rawLbl0.replace(/^\d{1,2}[\s　.．:：\-]+/, '').trim();
+                if (labelToKey[rawLbl0] || labelToKey[kLbl0]) continue;
+                if (rawLbl0.includes('コミュニティ') || rawLbl0.includes('トピック')) continue;
+                const rowStrChk = row.map((c) => String(c ?? '').trim()).join(' ');
+                if (rowStrChk.includes('生成されたポスト') || rowStrChk.includes('AI指示プロンプト・テーマ') || rawLbl0.toUpperCase() === 'ID') continue;
                 const promptVal = pC !== -1 && row[pC] ? String(row[pC]).trim() : '';
                 const genVal = genC !== -1 && row[genC] ? String(row[genC]).trim() : '';
                 if (!promptVal && !genVal) continue;

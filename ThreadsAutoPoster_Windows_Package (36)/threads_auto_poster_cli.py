@@ -105,7 +105,7 @@ AI_WINDOW_CDP_PORT = 9333
 AI_ENGINE_DEFAULTS = {
     "groq": {"model": "llama-3.3-70b-versatile", "api_url": "https://api.groq.com/openai/v1/chat/completions", "web_url": "https://console.groq.com/", "mode": "openai"},
     "gemini": {"model": "gemini-2.5-flash", "api_url": "", "web_url": "https://gemini.google.com/app", "mode": "gemini"},
-    "duckai": {"model": "gpt-4o-mini", "api_url": "", "web_url": "https://duckduckgo.com/?q=DuckDuckGo+AI+Chat&ia=chat", "mode": "web"},
+    "duckai": {"model": "gpt-4o-mini", "api_url": "", "web_url": "https://duck.ai/", "mode": "web"},
     "venice": {"model": "llama-3.3-70b", "api_url": "https://api.venice.ai/api/v1/chat/completions", "web_url": "https://venice.ai/chat", "mode": "web_or_openai"},
     "deepai": {"model": "standard", "api_url": "", "web_url": "https://deepai.org/chat", "mode": "web"},
     "talkai": {"model": "gpt-4o-mini", "api_url": "", "web_url": "https://talkai.info/", "mode": "web"},
@@ -123,25 +123,24 @@ AI_ENGINE_DEFAULTS = {
     "chrome_builtin": {"model": "gemini-nano", "api_url": "", "web_url": "about:blank", "mode": "chrome_builtin"},
 }
 
-FIXED_AI_SYSTEM_PROMPT = (
-    "以下の内容を確認したうえで、設定されたキャラ・指示に沿った魅力的なスレッズのポストのメッセージを作成してください。\n"
-    "【作成方針（自動選定）】\n"
-    "設定されたキャラ・指示に沿った切り口を内部で3パターン（共感・補足・視点の共有など）検討し、対象の投稿に最も自然で噛み合っている1つだけを選んでください。\n"
-    "※検討過程や他案・比較・番号（1. 2. 3. 等）は一切書かず、選んだ1つのポストの本文のみを出力してください。"
-)
-
 AI_PROMPT_SECTION_META = [
+    ("intro", "導入文", "以下の内容を確認したうえで、設定されたキャラ・指示に沿った魅力的なスレッズのポストのメッセージを作成してください。"),
+    ("role", "あなたの役割", "あなたは読者の悩みや関心に寄り添いながら、分かりやすく魅力的な日本語のThreads(スレッズ)投稿を作成するプロのSNS運用担当です。"),
     ("character", "キャラ設定", "あなたはThreads(スレッズ)で役立つ発信をする親しみやすく魅力的なユーザーです。"),
     ("target", "ターゲット層", "日々の暮らしや仕事を少し良くしたいと思っている20〜40代のユーザー。小さな悩みや気づきに共感しやすい層。"),
-    ("usp", "自店の強み・アピールポイント（USP）", "・初めての方でも不安なく一歩を踏み出せる丁寧な事前サポート\n・自分のペースで無理なく続けやすい柔軟な環境と安心感\n・プライバシーへの配慮と相談しやすい雰囲気"),
+    ("purpose", "ポストの目的", "読者の疑問や不安を和らげ、安心感と信頼を積み重ねながら自然な共感・保存・プロフィール確認につなげること。"),
+    ("knowledge_db", "アカウント知識DB", "・初めての方でも不安なく一歩を踏み出せる丁寧な事前サポート\n・自分のペースで無理なく続けやすい柔軟な環境と安心感\n・プライバシーへの配慮と相談しやすい雰囲気"),
     ("theme", "投稿テーマ（切り口）", "読者が日常でふと感じる小さな疑問や不安への共感と、安心感につながる視点の共有"),
     ("cta", "具体的なCTA（行動喚起）", "押し売り感は出さず、興味を持った読者が自然に保存・リプライ・プロフィールの案内ページ確認をしたくなる一言で締めくくること。"),
     ("tone_rule", "口調・文体ルール", "一人称は使わず自然なです・ます調で、親しみやすく柔らかい文体にしてください。絵文字は文末に0〜1個まで、感嘆符（！）の連続は控えてください。"),
-    ("prompt", "プロンプト", "ターゲット層の悩みや関心に寄り添い、自店の強みやテーマの切り口を自然に織り交ぜながら、思わず共感や保存をしたくなる日本語のThreadsポストを作成してください。ハッシュタグや絵文字の多用は控えてください。"),
-    ("samples", "お手本サンプル", "例1: 朝のたった5分で今日やることを3つだけ書き出すようにしたら、1日の焦りが驚くほど減りました。全部完璧にやろうとしない方が案外うまくいきますよね✨\n例2: 「あとでやろう」はだいたい忘れるので、2分で終わることはその場で片付けるようにしています。小さなストレスが溜まらなくておすすめです。"),
-    ("ng_rules", "NGルール", "・「素晴らしいですね！」「応援しています！」などの定型的なお世辞やAIっぽい表現は禁止\n・宣伝・営業・勧誘・過度なハッシュタグ（#）は禁止"),
-    ("output_rule", "出力ルール", "※出力は投稿するメッセージ本文のみ（140〜400文字以内）で返してください。挨拶や前置き（例：「了解しました」「投稿案:」）や引用符などの余計な注釈は一切含めないでください。"),
+    ("post_conditions", "今回のポスト条件・依頼内容", "ターゲット層の悩みや関心に寄り添い、アカウント知識DBや今回の投稿テーマ（切り口）を自然に織り交ぜた共感性の高い投稿にしてください。"),
+    ("creation_instruction", "ポスト作成指示", "上記の前提・役割・目的に沿って、読者が思わず共感や保存をしたくなる自然な日本語のThreadsポストを1つ作成してください。ハッシュタグや絵文字の多用は控えてください。"),
+    ("selection_policy", "作成方針（自動選定）", "設定されたキャラ・指示に沿った切り口を内部で3パターン（共感・補足・視点の共有など）検討し、対象の投稿に最も自然で噛み合っている1つだけを選んでください。\n※検討過程や他案・比較・番号（1. 2. 3. 等）は一切書かず、選んだ1つのポストの本文のみを出力してください。"),
+    ("ng_rules", "NGルール", "・「素晴らしいですね！」「応援しています！」などの定型的なお世辞やAIっぽい表現は禁止\n・宣伝・営業・勧誘・誇張・虚偽情報・過度なハッシュタグ（#）は禁止"),
+    ("output_rule", "出力ルール", "※出力は投稿するメッセージ本文のみ（140〜400文字以内・1投稿分）で返してください。挨拶や前置き（例：「了解しました」「投稿案:」）や引用符などの余計な注釈、Web検索時のURL・リンク・出典・引用番号（[1]など）は一切含めないでください。"),
 ]
+AI_RAW_NO_HEADER_KEYS = {"intro"}
+AI_HISTORY_HEADER_ROW_DEFAULT = 10 + len(AI_PROMPT_SECTION_META)
 
 
 
@@ -207,18 +206,24 @@ def _find_chrome_pids_for_profile(profile_dir, pipe_only=False):
         return []
     abs_norm = os.path.abspath(profile_dir).replace("/", "\\").lower()
     abs_posix = os.path.abspath(profile_dir).lower()
+    prof_base = os.path.basename(abs_norm.rstrip("\\/"))
+    is_ai_prof = (prof_base == "_ai_window")
+    ai_rel_win = f"\\chrome_profiles\\{prof_base}" if prof_base else ""
+    ai_rel_posix = f"/chrome_profiles/{prof_base}" if prof_base else ""
     pids = []
     if sys.platform == "win32":
         try:
             import subprocess
             ps_script = (
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
                 "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' OR Name='msedge.exe'\" "
                 "| Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"
             )
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_script],
-                capture_output=True, text=True, timeout=5, creationflags=creation_flags
+                capture_output=True, text=True, encoding="utf-8", errors="ignore",
+                timeout=5, creationflags=creation_flags
             )
             raw = (res.stdout or "").strip()
             if raw:
@@ -230,7 +235,11 @@ def _find_chrome_pids_for_profile(profile_dir, pipe_only=False):
                     pid = it.get("ProcessId")
                     if not pid or not cmd:
                         continue
-                    if abs_norm in cmd and "--user-data-dir=" in cmd:
+                    matched = (abs_norm in cmd and "--user-data-dir=" in cmd)
+                    if not matched and is_ai_prof:
+                        if ("--user-data-dir=" in cmd and ai_rel_win in cmd) or (f"--remote-debugging-port={AI_WINDOW_CDP_PORT}" in cmd):
+                            matched = True
+                    if matched:
                         if pipe_only and "--remote-debugging-pipe" not in cmd:
                             continue
                         pids.append(int(pid))
@@ -244,7 +253,11 @@ def _find_chrome_pids_for_profile(profile_dir, pipe_only=False):
                 try:
                     with open(f"/proc/{ent}/cmdline", "rb") as f:
                         cmd = f.read().replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
-                    if ("chrome" in cmd or "msedge" in cmd) and "--user-data-dir=" in cmd and (abs_posix in cmd or abs_norm in cmd):
+                    matched = ("chrome" in cmd or "msedge" in cmd) and "--user-data-dir=" in cmd and (abs_posix in cmd or abs_norm in cmd)
+                    if not matched and is_ai_prof and ("chrome" in cmd or "msedge" in cmd):
+                        if ("--user-data-dir=" in cmd and ai_rel_posix in cmd) or (f"--remote-debugging-port={AI_WINDOW_CDP_PORT}" in cmd):
+                            matched = True
+                    if matched:
                         if pipe_only and "--remote-debugging-pipe" not in cmd:
                             continue
                         pids.append(int(ent))
@@ -368,12 +381,85 @@ def ensure_fixed_ai_window_launched(base_dir=BASE_DIR, cdp_port=AI_WINDOW_CDP_PO
             creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         if log_func:
             log_func(f"[INFO] 🧠 【固定AI専用Window起動】プロファイル: chrome_profiles/{AI_WINDOW_PROFILE_NAME} (CDP:{cdp_port})")
-        subprocess.Popen(cmd, cwd=base_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=creation_flags)
+        global _AI_WINDOW_LAST_PID
+        proc = subprocess.Popen(cmd, cwd=base_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=creation_flags)
+        try:
+            _AI_WINDOW_LAST_PID = int(proc.pid) if proc and proc.pid else None
+        except Exception:
+            _AI_WINDOW_LAST_PID = None
         for _ in range(24):
             if is_ai_cdp_port_open(cdp_port):
                 return True, profile_dir
             time.sleep(0.5)
         return is_ai_cdp_port_open(cdp_port), profile_dir
+
+
+_AI_WINDOW_USED_SEQ = 0
+_AI_WINDOW_LAST_PID = None
+
+
+def close_fixed_ai_window(base_dir=BASE_DIR, cdp_port=AI_WINDOW_CDP_PORT, log_func=print):
+    """
+    AI専用ウィンドウ (chrome_profiles/_ai_window, CDP:9333) が起動中であれば、
+    CDP経由で安全にタブを閉じて通常終了させ、残存する場合のみ _ai_window 専用PIDを終了する。
+    """
+    import urllib.request
+    global _AI_WINDOW_LAST_PID
+    with _AI_WINDOW_LAUNCH_LOCK:
+        profile_dir = get_ai_window_profile_dir(base_dir)
+        pids = _find_chrome_pids_for_profile(profile_dir, pipe_only=False)
+        cdp_open = is_ai_cdp_port_open(cdp_port)
+        if not cdp_open and not pids and not _AI_WINDOW_LAST_PID:
+            return False
+
+        closed_via_cdp = False
+        if cdp_open:
+            targets = []
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{int(cdp_port)}/json/list", timeout=1.5) as res:
+                    targets = json.loads(res.read().decode("utf-8", errors="ignore") or "[]")
+            except Exception:
+                targets = []
+            target_list = targets if isinstance(targets, list) else []
+            ordered_targets = [t for t in target_list if isinstance(t, dict) and t.get("type") in ("page", "app")] + [
+                t for t in target_list if isinstance(t, dict) and t.get("type") not in ("page", "app")
+            ]
+            for t in ordered_targets:
+                tid = t.get("id")
+                if not tid:
+                    continue
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{int(cdp_port)}/json/close/{tid}", timeout=1.2):
+                        pass
+                    closed_via_cdp = True
+                except Exception:
+                    closed_via_cdp = True
+
+            if closed_via_cdp:
+                for _ in range(10):
+                    time.sleep(0.25)
+                    rem_pids = _find_chrome_pids_for_profile(profile_dir, pipe_only=False)
+                    if not is_ai_cdp_port_open(cdp_port) and not rem_pids:
+                        break
+
+        rem_pids = list(dict.fromkeys(_find_chrome_pids_for_profile(profile_dir, pipe_only=False)))
+        if _AI_WINDOW_LAST_PID and _AI_WINDOW_LAST_PID not in rem_pids and (cdp_open or closed_via_cdp or is_ai_cdp_port_open(cdp_port)):
+            rem_pids.append(_AI_WINDOW_LAST_PID)
+        if rem_pids:
+            _terminate_chrome_pids(rem_pids, wait_sec=2.0)
+        _AI_WINDOW_LAST_PID = None
+
+        if is_ai_cdp_port_open(cdp_port):
+            for _ in range(6):
+                time.sleep(0.2)
+                if not is_ai_cdp_port_open(cdp_port):
+                    break
+
+        _prepare_ai_window_prefs(profile_dir)
+        _cleanup_profile_locks(profile_dir)
+        if log_func and (cdp_open or pids or rem_pids):
+            log_func(f"[INFO] 🚪 【AI専用Windowクローズ】AI専用Window (chrome_profiles/{AI_WINDOW_PROFILE_NAME}) を閉じました。")
+        return bool(cdp_open or pids or rem_pids)
 
 
 _AI_ENGINE_ALIASES = {
@@ -577,6 +663,12 @@ def _strip_ai_ui_noise_lines(text):
         "投稿文を作成しました", "投稿文を作成しました。", "投稿を作成しました", "投稿を作成しました。",
         "こちらが投稿文です", "こちらが投稿文です。", "以上です", "以上です。",
     }
+    inline_speaker_badge_re = re.compile(
+        r'^(?:Duck\.aiの発言|Duck\.ai said|ChatGPTの発言|ChatGPT said|Geminiの回答|Claudeの回答|Grokの発言|DeepSeekの発言|AIの発言|AIの回答)\s*'
+        r'(?:(?:gpt-[\w.-]+|claude[\s-][\w.-]+|gemini[\s-][\w.-]+|llama[\s-][\w.-]+|mixtral[\s-][\w.-]+|mistral[\s-][\w.-]+|qwen[\s-]?[\w.-]+|deepseek[\s-]?[\w.-]+|o[134](?:-[\w.-]+)?)'
+        r'(?:\s+(?:luna|mini|nano|turbo|flash|pro|ultra|sonnet|haiku|opus|plus|max|lite|fast|reasoning|preview|[\d.]+))*)?\s*',
+        re.IGNORECASE,
+    )
     model_badge_re = re.compile(
         r'^(?:gpt-[\w.-]+|claude[\s-][\w.-]+|gemini[\s-][\w.-]+|llama[\s-][\w.-]+|mixtral[\s-][\w.-]+|mistral[\s-][\w.-]+|qwen[\s-]?[\w.-]+|deepseek[\s-]?[\w.-]+|o[134](?:-[\w.-]+)?)(?:\s+[a-z0-9._-]+){0,3}$',
         re.IGNORECASE,
@@ -587,7 +679,7 @@ def _strip_ai_ui_noise_lines(text):
     )
     out = []
     for line in t.splitlines():
-        s = line.strip()
+        s = inline_speaker_badge_re.sub('', line.strip()).strip()
         if not s:
             if out and out[-1] != "":
                 out.append("")
@@ -599,8 +691,278 @@ def _strip_ai_ui_noise_lines(text):
             continue
         if len(s) <= 36 and model_badge_re.match(s):
             continue
-        out.append(line.rstrip())
+        out.append(s)
     return "\n".join(out).strip()
+
+
+_AI_URL_TLD_PAT = r"(?:com|net|org|jp|co\.jp|ne\.jp|or\.jp|go\.jp|ac\.jp|lg\.jp|ed\.jp|gr\.jp|co\.uk|org\.uk|gov\.uk|ac\.uk|com\.au|net\.au|com\.tw|com\.hk|com\.sg|com\.cn|co\.kr|or\.kr|co|so|info|io|ai|me|tv|biz|site|xyz|app|dev|tech|club|online|blog|news|edu|gov|uk|de|fr|kr|tw|cn|hk|sg|us|ca|au|cc|ly|to|gg|fm|wiki|tokyo|osaka|shop|work|life|style|media|press|link|click|page|store|pro|one|top|vip|jpn|world|live|studio|design|agency|company|group|center|guide|today)"
+_AI_DOMAIN_BADGE_RE = re.compile(
+    r"^(?:https?://\S+|www\.\S+|(?:[a-z0-9-]+\.)+" + _AI_URL_TLD_PAT + r"(?:/\S*)?(?:\s*[+＋]\s*\d+)?|[A-Za-z\u3040-\u30FF\u4E00-\u9FFF][^\s。！？、,()（）【】「」『』]{0,28}\s*[+＋]\s*\d{1,2}|\[\d{1,3}\]|\d{1,2}|出典|参考|ソース|引用|リンク|詳細|こちら|source|sources|link|ref|citation|more)$",
+    re.IGNORECASE,
+)
+_AI_SOURCE_SECTION_HDR_RE = re.compile(
+    r"^(?:[#>*\s【\[]*(?:さらに詳しく|もっと詳しく|詳しく(?:見る|読む)|詳細を?(?:見る|確認)|出典|ソース|参考(?:資料|文献|リンク|URL|サイト|記事|ページ)?|参照(?:元)?|引用(?:元)?|情報源|関連(?:リンク|記事|情報|URL|サイト|ページ)?|Learn\s+more|Read\s+more|Further\s+reading|Related(?:\s+(?:articles?|links?|topics?))?|Sources?|References?|Citations?|Links?)[】\]*\s:：]*)$",
+    re.IGNORECASE,
+)
+_AI_SOURCE_LINE_PREFIX_RE = re.compile(
+    r"^(?:[#>*・•◦‣▪▫\-\s【\[]*(?:出典|ソース|参考(?:資料|文献|リンク|URL|サイト)?|参照(?:元)?|引用(?:元)?|情報源|Sources?|References?|Citations?)\s*[:：]|(?:[・•◦‣▪▫\-*]|\[\d{1,2}\]|\d{1,2}[.．)）:：])\s*(?:\[[^\]]*\]\()?(?:https?://|www\.))",
+    re.IGNORECASE,
+)
+_AI_PAREN_MD_LINK_RE = re.compile(
+    r"[\(（]\s*\[[^\]]+\]\(\s*https?://[^)\s]+\s*\)(?:\s*[+＋]\s*\d+)?\s*[\)）]",
+    re.IGNORECASE,
+)
+_AI_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(\s*https?://[^)\s]+\s*\)", re.IGNORECASE)
+_AI_PAREN_URL_RE = re.compile(
+    r"[\(（\[<]\s*(?:https?://|www\.)[^\s\)）\]>]+\s*[\)）\]>]",
+    re.IGNORECASE,
+)
+_AI_PAREN_DOMAIN_RE = re.compile(
+    r"[\(（]\s*(?:[a-z0-9-]+\.)+" + _AI_URL_TLD_PAT + r"(?:/[^\s\)）]*)?(?:\s*[+＋]\s*\d+)?\s*[\)）]",
+    re.IGNORECASE,
+)
+_AI_RAW_URL_RE = re.compile(r"https?://[^\s<>\"'\]\)）」』】、。！？]+", re.IGNORECASE)
+_AI_WWW_URL_RE = re.compile(
+    r"(?<![@\w.-])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>\"'\]\)）」』】、。！？]*)?",
+    re.IGNORECASE,
+)
+_AI_BARE_DOMAIN_PATH_RE = re.compile(
+    r"(?<![@\w.-])(?:[a-z0-9-]+\.)+" + _AI_URL_TLD_PAT + r"/[^\s<>\"'\]\)）」』】、。！？]*",
+    re.IGNORECASE,
+)
+_AI_BARE_DOMAIN_TOKEN_RE = re.compile(
+    r"(?<![@a-z0-9_.-])(?:[a-z0-9-]+\.)+" + _AI_URL_TLD_PAT + r"(?:\s*[+＋]\s*\d+)?(?=$|[\s、。！？,\.\)!）\]」』】])",
+    re.IGNORECASE,
+)
+_AI_CARD_LINE_TRAILING_DOMAIN_RE = re.compile(
+    r"(?:https?://[^\s<>\"'\]\)）」』】]+|(?<![@a-z0-9_.-])(?:www\.)?(?:[a-z0-9-]+\.)+" + _AI_URL_TLD_PAT + r"(?:/[^\s<>\"'\]\)）」』】]*)?)(?:\s*[+＋]\s*\d+)?\s*$",
+    re.IGNORECASE,
+)
+_AI_SOURCE_PLUS_COUNT_RE = re.compile(
+    r"(?:^|(?<=[\s。！？!?、,」』）\]]))[A-Za-z\u3040-\u30FF\u4E00-\u9FFF][^\s。！？、,()（）【】「」『』]{0,28}\s*[+＋]\s*\d{1,2}(?!\s*(?:万|億|円|人|個|回|時間|日|年|月|分|秒|%|％|歳|才|件|枚|名))(?=$|[\s、。！？,\.\)!）\]」』】])"
+)
+_AI_CITE_NUM_RE = re.compile(r"(?:\[\d{1,2}(?:\s*,\s*\d{1,2})*\])+")
+_AI_TRAILING_LINK_LABEL_RE = re.compile(
+    r"^(?:参考|参照|出典|ソース|リンク|URL|公式サイト|公式ページ|詳細(?:はこちら)?|詳しくはこちら)?\s*[:：\-—・\d.\[\]()（）【】]*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_ai_urls_and_citations(text):
+    """AIのWeb検索等により出力されたURL・Markdownリンク・ドメイン表記・出典欄・引用番号を投稿本文から除去する"""
+    t = str(text or "").strip()
+    if not t:
+        return ""
+
+    t = _AI_PAREN_MD_LINK_RE.sub("", t)
+
+    def _replace_md_link(m):
+        lbl = (m.group(1) or "").strip()
+        if not lbl or _AI_DOMAIN_BADGE_RE.match(lbl):
+            return ""
+        return lbl
+
+    t = _AI_MD_LINK_RE.sub(_replace_md_link, t)
+    t = _AI_PAREN_URL_RE.sub("", t)
+    t = _AI_PAREN_DOMAIN_RE.sub("", t)
+
+    out_lines = []
+    in_source_block = False
+    for raw_line in t.splitlines():
+        s = raw_line.strip()
+        if not s:
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            continue
+        if _AI_SOURCE_SECTION_HDR_RE.match(s):
+            in_source_block = True
+            continue
+        if in_source_block:
+            if (
+                _AI_SOURCE_LINE_PREFIX_RE.match(s)
+                or _AI_RAW_URL_RE.search(s)
+                or _AI_WWW_URL_RE.search(s)
+                or _AI_BARE_DOMAIN_PATH_RE.search(s)
+                or _AI_BARE_DOMAIN_TOKEN_RE.search(s)
+                or _AI_CARD_LINE_TRAILING_DOMAIN_RE.search(s)
+                or re.match(r"^(?:[・•◦‣▪▫\-*]|\[\d{1,2}\]|\d{1,2}[.．)）:：])\s*", s)
+                or (not re.search(r"[。！？!?]", s) and len(s) <= 100)
+            ):
+                continue
+            in_source_block = False
+        if _AI_SOURCE_LINE_PREFIX_RE.match(s):
+            continue
+
+        m_card = _AI_CARD_LINE_TRAILING_DOMAIN_RE.search(s)
+        if m_card:
+            prefix_part = s[:m_card.start()].strip()
+            if not prefix_part:
+                if out_lines and out_lines[-1]:
+                    prev_ln = out_lines[-1]
+                    if not re.search(r"[。！？!?]", prev_ln) and (
+                        len(prev_ln) <= 65
+                        or (len(prev_ln) <= 120 and (re.search(r"[｜|]|(?:\s[-—–/]\s)", prev_ln) or prev_ln.endswith(("...", "…"))))
+                    ):
+                        out_lines.pop()
+                        if out_lines and out_lines[-1] and len(out_lines[-1]) <= 4 and not re.search(r"[。！？!?]", out_lines[-1]):
+                            out_lines.pop()
+                continue
+            if not re.search(r"[。！？!?]", prefix_part) and (
+                re.search(r"[｜|]|(?:\s[-—–/]\s)", prefix_part) or len(prefix_part) <= 160
+            ):
+                continue
+
+        had_url = bool(
+            _AI_RAW_URL_RE.search(s)
+            or _AI_WWW_URL_RE.search(s)
+            or _AI_BARE_DOMAIN_PATH_RE.search(s)
+            or _AI_BARE_DOMAIN_TOKEN_RE.search(s)
+            or _AI_SOURCE_PLUS_COUNT_RE.search(s)
+        )
+        cleaned = _AI_RAW_URL_RE.sub("", s)
+        cleaned = _AI_WWW_URL_RE.sub("", cleaned)
+        cleaned = _AI_BARE_DOMAIN_PATH_RE.sub("", cleaned)
+        cleaned = _AI_BARE_DOMAIN_TOKEN_RE.sub("", cleaned)
+        cleaned = _AI_SOURCE_PLUS_COUNT_RE.sub("", cleaned)
+        cleaned = _AI_CITE_NUM_RE.sub("", cleaned)
+        cleaned = re.sub(r"\(\s*\)|（\s*）|\[\s*\]|【\s*】", "", cleaned)
+        cleaned = re.sub(r"[ \t]+([、。！？,\.\!\?])", r"\1", cleaned)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+        if not cleaned:
+            continue
+        if had_url and _AI_TRAILING_LINK_LABEL_RE.match(cleaned):
+            continue
+        if re.match(r"^(?:参考|参照|出典|ソース|リンク|URL|公式サイト|公式ページ|詳細(?:はこちら)?|詳しくはこちら)\s*[:：]\s*$", cleaned, re.IGNORECASE):
+            continue
+        out_lines.append(cleaned)
+
+    res = "\n".join(out_lines).strip()
+    res = re.sub(r"\n{3,}", "\n\n", res).strip()
+    return res
+
+
+def _is_ai_refusal_response(text):
+    """AIがポリシー・安全制限などで生成を拒否した定型メッセージかどうか判定する（誤投稿防止＆次エンジン即スキップ用）"""
+    t = _strip_ai_ui_noise_lines(str(text or "").strip())
+    if not t:
+        return False
+    compact = re.sub(r'\s+', '', t)
+    low = t.lower()
+    jp_refusal_patterns = (
+        r'(?:投稿文|投稿|ポスト|文章|メッセージ|コンテンツ|リクエスト|ご要望|ご依頼|依頼|テキスト|記事|案内|勧誘文).{0,24}(?:作成できません|生成できません|書けません|お作りできません|お手伝いできません|対応できません|お答えできません|お応えできません|応じられません|提供できません|お引き受けできません|お受けできません|作成いたしかねます|生成いたしかねます|お応えいたしかねます)',
+        r'(?:申し訳ありませんが|申し訳ございませんが|恐れ入りますが|すみませんが|残念ながら).{0,60}(?:作成できません|生成できません|お手伝いできません|対応できません|お答えできません|お応えできません|応じられません|提供できません|お受けできません|できかねます|いたしかねます|お断り)',
+        r'(?:お力になれません|お手伝いすることはできません|作成することはできません|生成することはできません|提供することはできません|応じることはできません|お応えすることはできません|対応いたしかねます|お応えいたしかねます)',
+        r'(?:aiとして|aiアシスタントとして|大規模言語モデルとして).{0,50}(?:できません|できかねます|応じられません|お応えできません|控えております)',
+        r'(?:利用規約|安全性|ポリシー|倫理的|ガイドライン|不適切|違法|性的サービス|性的コンテンツ|性的表現|成人向け|アダルト|風俗|搾取|ハラスメント).{0,45}(?:違反|抵触|該当|懸念|恐れ|関わる|関連する|基づき).{0,30}(?:できません|できかねます|応じられません|お応えできません|控え|拒否)',
+    )
+    for pat in jp_refusal_patterns:
+        if re.search(pat, compact):
+            return True
+    en_refusal_patterns = (
+        r"(?:i['’]m sorry|sorry|i apologize)[,.\s]+(?:but\s+)?i\s+(?:cannot|can['’]t|am unable to|won['’]t|must decline)",
+        r"\b(?:i\s+cannot|i\s+can['’]t|i\s+am\s+unable\s+to|i['’]m\s+unable\s+to)\s+(?:create|generate|write|produce|assist|help\s+with|fulfill|comply)\b",
+        r"\b(?:against\s+(?:my|our)\s+(?:policy|guidelines|safety)|violates?\s+(?:content\s+)?(?:policy|guidelines)|as\s+an\s+ai(?:\s+language\s+model)?,?\s+i\s+(?:cannot|can['’]t|am\s+unable))\b",
+    )
+    for pat in en_refusal_patterns:
+        if re.search(pat, low):
+            return True
+    return False
+
+
+_AI_PENDING_STATUS_LINE_RE = re.compile(
+    r"^(?:[🌐🔍🔎💭🤔⏳✨•・\-\s]*)(?:"
+    r"(?:ウェブ|web|インターネット|ネット)(?:を)?検索(?:中|しています|を実行中|しています\.\.\.)"
+    r"|検索(?:中|しています|を実行中|結果を取得中)"
+    r"|(?:ページ|サイト|情報源|ソース|リンク|資料|参照先)を?(?:読み込み|読込|確認|取得|分析)(?:中|しています)"
+    r"|思考中|考え中|深く考えています|思考プロセス(?:を表示)?|推論中|分析中|生成中|作成中|準備中|処理中|読み込み中|読込中"
+    r"|応答を生成しています|回答を生成しています|回答を作成しています|文章を作成しています"
+    r"|少々お待ちください|しばらくお待ちください"
+    r"|searching(?:\s+the\s+web)?|browsing(?:\s+the\s+web)?|reading\s+sources|checking\s+sources|looking\s+up|fetching(?:\s+sources)?"
+    r"|thinking|thought\s+for\s+[\w\s.]+|reasoning|analyzing|generating(?:\s+(?:your\s+)?response)?|loading|preparing|processing|working\s+on\s+it|just\s+a\s+moment|please\s+wait"
+    r")[.。…!！\s]*$",
+    re.IGNORECASE,
+)
+_AI_SEARCH_DONE_HDR_RE = re.compile(
+    r"^(?:[🌐🔍🔎✓✔•・\-\s]*)(?:検索済み|ウェブを検索しました|webを検索しました|web検索結果|検索結果|\d+\s*件の(?:結果|ソース|サイト|ページ)|searched(?:\s+the\s+web)?|web\s+search\s+results?|results?\s+found|\d+\s+sources?)[.。:：\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_search_query_line(line):
+    s = str(line or "").strip()
+    if not s or len(s) > 90:
+        return False
+    if re.search(r"[。！？!?]", s):
+        return False
+    tokens = [tok for tok in re.split(r"[\s　]+", s) if tok]
+    if len(tokens) >= 3 and len(s) <= 80:
+        return True
+    if _AI_BARE_DOMAIN_TOKEN_RE.search(s) and len(s) <= 60:
+        return True
+    return False
+
+
+def _strip_ai_search_status_blocks(text):
+    """Duck.ai/ChatGPT等の「ウェブを検索中 + 検索クエリ + 参照元ドメイン」等の一時検索ステータス行を除去する"""
+    t = str(text or "").strip()
+    if not t:
+        return ""
+    lines = t.splitlines()
+    out = []
+    in_search_widget = False
+    for raw_ln in lines:
+        s = raw_ln.strip()
+        if not s:
+            in_search_widget = False
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if _AI_PENDING_STATUS_LINE_RE.match(s) or _AI_SEARCH_DONE_HDR_RE.match(s):
+            in_search_widget = True
+            continue
+        if in_search_widget:
+            if _looks_like_search_query_line(s) or _AI_RAW_URL_RE.search(s) or _AI_WWW_URL_RE.search(s) or len(s) <= 28:
+                continue
+            in_search_widget = False
+        out.append(raw_ln.rstrip())
+    return "\n".join(out).strip()
+
+
+def _is_ai_pending_placeholder(text):
+    """AIが生成開始前/思考中/Web検索中/読み込み中に表示する一時ステータス文かどうか判定する"""
+    raw = _strip_ai_ui_noise_lines(str(text or "").strip())
+    if not raw:
+        return True
+    raw_lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    has_active_status = any(_AI_PENDING_STATUS_LINE_RE.match(ln) for ln in raw_lines)
+
+    stripped_body = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(raw)).strip()
+    if not stripped_body:
+        return True
+    if has_active_status:
+        sb_compact = re.sub(r"\s+", "", stripped_body)
+        if len(sb_compact) < 40 or not re.search(r"[。！？!?]", stripped_body):
+            return True
+
+    t = stripped_body
+    compact = re.sub(r'\s+', '', t)
+    low = t.lower().strip()
+    if len(compact) <= 45 and re.match(
+        r'^(?:思考中|考え中|生成中|作成中|検索中|ウェブを検索中|webを検索中|読み込み中|読込中|分析中|準備中|処理中|応答を生成しています|回答を作成しています|文章を作成しています|少々お待ちください|しばらくお待ちください|thinking|generating|searching|searchingtheweb|loading|analyzing|preparing|working|justamoment|pleasewait)[.。…!！]*$',
+        low if re.match(r'^[a-z0-9\s.…!]+$', low) else compact,
+        re.IGNORECASE,
+    ):
+        return True
+    if len(compact) <= 60 and re.search(
+        r'(?:応答を生成しています|回答を生成しています|回答を作成しています|思考プロセスを表示|ウェブを検索中|webを検索中|少々お待ちください|please wait|generating (?:your )?response|searching the web|thinking about)',
+        low,
+    ):
+        return True
+    body_lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+    if len(body_lines) <= 2 and len(compact) <= 75 and not re.search(r'[。！？!?]', t):
+        if len([tok for tok in re.split(r'[\s　]+', t.strip()) if tok]) >= 3:
+            return True
+    return False
 
 
 def _strip_prompt_fragments(raw_text, prompt_text=""):
@@ -608,7 +970,7 @@ def _strip_prompt_fragments(raw_text, prompt_text=""):
     if not t:
         return ""
     prompt_header_re = re.compile(
-        r'^【(?:作成方針（自動選定）|キャラ設定|ターゲット層|自店の強み・アピールポイント（USP）|自店の強み・アピールポイント\(USP\)|投稿テーマ（切り口）|投稿テーマ\(切り口\)|具体的なCTA（行動喚起）|具体的なCTA\(行動喚起\)|投稿の目的|口調・文体ルール|プロンプト|お手本サンプル|NGルール|出力ルール|今回の個別作成指示・テーマ)】'
+        r'^【(?:導入文|導入文（固定プロンプト）|固定プロンプト（冒頭指示）|固定プロンプト\(冒頭指示\)|固定プロンプト|冒頭指示|あなたの役割|役割|キャラ設定|ターゲット層|ポストの目的|投稿の目的|アカウント知識DB|自店の強み・アピールポイント（USP）|自店の強み・アピールポイント\(USP\)|投稿テーマ（切り口）|投稿テーマ\(切り口\)|具体的なCTA（行動喚起）|具体的なCTA\(行動喚起\)|口調・文体ルール|今回のポスト条件・依頼内容|ポスト作成指示|プロンプト|作成方針（自動選定）|作成方針\(自動選定\)|作成方針|お手本サンプル|NGルール|出力ルール|今回の個別作成指示・テーマ)】'
     )
     compact_p = re.sub(r'\s+', '', str(prompt_text or ""))
     if prompt_text:
@@ -661,7 +1023,9 @@ def _clean_ai_generated_post_text(raw_text, max_len=495, prompt_text=""):
     t = re.sub(r'\s*```$', '', t).strip()
     t = _strip_prompt_fragments(t, prompt_text=prompt_text)
     t = _strip_ai_ui_noise_lines(t)
-    if not t:
+    t = _strip_ai_search_status_blocks(t)
+    t = _strip_ai_urls_and_citations(t)
+    if not t or _is_ai_refusal_response(t):
         return ""
     lines = t.splitlines()
     while len(lines) > 1 and any(lines[0].strip().startswith(prefix) for prefix in [
@@ -680,7 +1044,22 @@ def _clean_ai_generated_post_text(raw_text, max_len=495, prompt_text=""):
         inner = t[1:-1].strip()
         if inner:
             t = inner
+    t = _strip_ai_search_status_blocks(t)
+    t = _strip_ai_urls_and_citations(t)
     t = re.sub(r'\n{3,}', '\n\n', t).strip()
+    if not t or len(t) < 10 or _is_ai_refusal_response(t) or _is_ai_pending_placeholder(t):
+        return ""
+    if prompt_text:
+        if any(m in t for m in ("※出力は投稿するメッセージ本文のみ", "選んだ1つのポストの本文のみを出力してください", "【出力ルール】", "【キャラ設定】", "【ターゲット層】", "【NGルール】")):
+            t = _strip_prompt_fragments(t, prompt_text=prompt_text)
+            if not t or any(m in t for m in ("※出力は投稿するメッセージ本文のみ", "選んだ1つのポストの本文のみを出力してください", "【出力ルール】")):
+                return ""
+        p_lines = {ln.strip() for ln in str(prompt_text).splitlines() if len(ln.strip()) >= 8}
+        t_lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        if t_lines and p_lines:
+            matched = sum(1 for ln in t_lines if ln in p_lines)
+            if matched >= max(2, (len(t_lines) + 1) // 2):
+                return ""
     return (t[:max_len - 1].rstrip() + "…") if len(t) > max_len else t
 
 
@@ -698,25 +1077,457 @@ def _http_post_json(url, payload, headers=None, timeout=45):
         raise RuntimeError(f"HTTP {he.code}: {he.reason}")
 
 
-def _build_ai_generation_prompt(account_name, ai_cfg, prompt_row=None):
-    blocks = [FIXED_AI_SYSTEM_PROMPT]
+def _normalize_ai_theme_key(text):
+    s = unicodedata.normalize("NFKC", str(text or "")).strip().lower()
+    s = re.sub(r'^[\s■◆▼★☆◎□◇●○▶▷【】\[\]()（）#・•◦‣▪▫\-*＊0-9.．:：、]+', '', s)
+    s = re.sub(r'[\s　:：\-—_]+', '', s)
+    return s or unicodedata.normalize("NFKC", str(text or "")).strip().lower()
+
+
+def _split_comma_theme_items(raw_line):
+    """
+    半角/全角カンマ区切り（例: ○○,○○,○○）のテーマ項目リストを抽出する。
+    通常の日本語文章中の読点（、）や数値の3桁区切り（1,000等）や句点（。）を含む文章は誤分割しない。
+    """
+    txt = str(raw_line or "").strip()
+    if not txt or "。" in txt:
+        return []
+    if "," not in txt and "，" not in txt:
+        return []
+    parts = [p.strip() for p in re.split(r'(?<!\d)[,，]|[,，](?!\d{3}(?:\D|$))', txt) if p and p.strip()]
+    if len(parts) >= 2:
+        return parts
+    return []
+
+
+def _parse_ai_theme_hierarchy(raw_theme):
+    """
+    『投稿テーマ（切り口）』欄から親テーマ（A〜H / A〜J / A〜T等・数自動判定）と配下の箇条書き、
+    またはカンマ区切り（○○,○○,○○）を抽出し、自動順番ループ用のグループ配列を返す。単一テーマの場合は空リストを返す。
+    """
+    text = str(raw_theme or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
+
+    lines = text.split("\n")
+    re_hr = re.compile(r'^\s*[-=*_─━―]{3,}\s*$')
+    re_bullet = re.compile(r'^\s*(?:[・•◦‣▪▫]|[-*＊]\s+|[①-⑳]\s*|[（(]\d{1,2}[)）]\s*)\s*(.+)$')
+    re_indented_num = re.compile(r'^\s{2,}\d{1,2}[.．)）:：]\s*(.+)$')
+    re_num_line = re.compile(r'^\s*\d{1,2}[.．)）:：]\s*(.+)$')
+    re_explicit_heading = re.compile(
+        r'^\s*(?:'
+        r'[■◆▼★☆◎□◇●○▶▷]\s*\S'
+        r'|【[^】]{1,40}】'
+        r'|#{1,4}\s+\S'
+        r'|テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]'
+        r'|[（(\[]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S*'
+        r'|[A-Za-zＡ-Ｚ]\s+[^\x00-\x7F]'
+        r')'
+    )
+    re_lettered_or_numbered_head = re.compile(
+        r'^\s*(?:[#■◆▼★☆◎□◇●○▶▷\s]*)(?:テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（(\[]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S|\d{1,2}[.．)）:：]\s*\S)'
+    )
+    re_overview_banner = re.compile(
+        r'^\s*(?:\d{1,2}[.．)）:：]\s*|[#■◆▼★☆◎□◇●○▶▷\s]*)?'
+        r'(?:'
+        r'(?:投稿|発信)?(?:テーマ|カテゴリー|カテゴリ)(?:一覧|リスト)(?:\s*(?:【[^】]*】|\([^)]*\)|（[^）]*）))?'
+        r'|【\s*全\s*\d+\s*(?:カテゴリー|カテゴリ|テーマ)\s*】'
+        r')\s*$'
+    )
+    re_meta_heading = re.compile(
+        r'(?:テーマ(?:選択|選定|一覧|方針)|(?:選択|選定|運用|投稿|作成)(?:の)?ルール|特に(?:重視|意識|強化)する(?:カテゴリー|カテゴリ|テーマ)|重点(?:カテゴリー|カテゴリ|テーマ)|注意事項|補足説明|カテゴリー一覧|カテゴリ一覧|発信テーマ一覧)'
+    )
+
+    non_empty = []
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        if not stripped:
+            non_empty.append((idx, "", 0, True))
+        elif re_hr.match(stripped):
+            non_empty.append((idx, "", 0, True))
+        else:
+            indent = len(ln) - len(ln.lstrip(" \t　"))
+            non_empty.append((idx, stripped, indent, False))
+
+    has_explicit_headings = any(
+        (not is_blank)
+        and (not re_overview_banner.match(st))
+        and bool(re_explicit_heading.match(st))
+        and not bool(re_bullet.match(st))
+        for _, st, _, is_blank in non_empty
+    )
+
+    has_numbered_bullet_sections = False
+    if not has_explicit_headings:
+        top_num_cnt = sum(
+            1 for _, st, ind, is_blank in non_empty
+            if (not is_blank) and ind == 0 and bool(re_num_line.match(st))
+            and not re_overview_banner.match(st) and not re_bullet.match(st)
+        )
+        bullet_cnt = sum(
+            1 for _, st, _, is_blank in non_empty
+            if (not is_blank) and (bool(re_bullet.match(st)) or bool(re_indented_num.match(st)))
+        )
+        if top_num_cnt >= 2 and bullet_cnt >= 2:
+            has_numbered_bullet_sections = True
+
+    def _is_heading_candidate(st, ind):
+        if re_bullet.match(st) or re_overview_banner.match(st):
+            return False
+        if re_explicit_heading.match(st):
+            return True
+        if has_numbered_bullet_sections and ind == 0 and re_num_line.match(st):
+            return True
+        return False
+
+    def _block_has_bullets_ahead(start_pos):
+        for _, n_st, n_ind, n_blank in non_empty[start_pos + 1:]:
+            if n_blank:
+                continue
+            if re_overview_banner.match(n_st) or _is_heading_candidate(n_st, n_ind):
+                break
+            if re_bullet.match(n_st) or re_indented_num.match(n_st) or (n_ind >= 2):
+                return True
+            if has_explicit_headings and re_num_line.match(n_st):
+                return True
+        return False
+
+    groups = []
+    cur_group = None
+    in_meta_section = False
+
+    for pos, (_orig_idx, st, indent, is_blank) in enumerate(non_empty):
+        if is_blank:
+            continue
+
+        next_is_bullet = False
+        for _, n_st, n_ind, n_blank in non_empty[pos + 1:]:
+            if n_blank:
+                break
+            if re_bullet.match(n_st) or re_indented_num.match(n_st) or (indent == 0 and n_ind >= 2):
+                next_is_bullet = True
+            break
+
+        m_b = re_bullet.match(st)
+        m_ind_num = re_indented_num.match(st)
+        m_num = re_num_line.match(st)
+        is_overview = (not m_b) and bool(re_overview_banner.match(st))
+        is_exp_head = (not m_b) and (not is_overview) and _is_heading_candidate(st, indent)
+
+        if is_overview:
+            cur_group = None
+            continue
+
+        if (not m_b) and len(st) <= 40 and re_meta_heading.search(st) and not re_lettered_or_numbered_head.match(st):
+            in_meta_section = True
+            cur_group = None
+            continue
+
+        if in_meta_section:
+            if len(groups) >= 2:
+                continue
+            if is_exp_head or ((not m_b) and (not m_ind_num) and next_is_bullet):
+                in_meta_section = False
+            else:
+                continue
+
+        if is_exp_head:
+            cur_group = {"title": st, "key": _normalize_ai_theme_key(st), "description": "", "is_explicit": True, "items": []}
+            groups.append(cur_group)
+            continue
+
+        if (
+            cur_group is not None
+            and cur_group.get("is_explicit")
+            and len(cur_group["items"]) == 0
+            and (not m_b)
+            and (not m_ind_num)
+            and (not (has_explicit_headings and m_num))
+            and _block_has_bullets_ahead(pos)
+        ):
+            cur_group["description"] = (cur_group["description"] + "\n" + st).strip() if cur_group.get("description") else st
+            continue
+
+        if (not m_b) and (not m_ind_num) and next_is_bullet:
+            cur_group = {"title": st, "key": _normalize_ai_theme_key(st), "description": "", "is_explicit": False, "items": []}
+            groups.append(cur_group)
+            continue
+
+        if m_b:
+            item_txt = m_b.group(1).strip()
+            if cur_group is None:
+                cur_group = {"title": "", "key": "__flat__", "description": "", "is_explicit": False, "items": []}
+                groups.append(cur_group)
+            if item_txt:
+                cur_group["items"].append(item_txt)
+            continue
+
+        if m_ind_num:
+            item_txt = m_ind_num.group(1).strip()
+            if cur_group is None:
+                cur_group = {"title": "", "key": "__flat__", "description": "", "is_explicit": False, "items": []}
+                groups.append(cur_group)
+            if item_txt:
+                cur_group["items"].append(item_txt)
+            continue
+
+        if m_num and has_explicit_headings and cur_group is not None:
+            item_txt = m_num.group(1).strip()
+            if item_txt:
+                cur_group["items"].append(item_txt)
+            continue
+
+        if m_num and not has_explicit_headings:
+            item_txt = m_num.group(1).strip()
+            if cur_group is None:
+                cur_group = {"title": "", "key": "__flat__", "description": "", "is_explicit": False, "items": []}
+                groups.append(cur_group)
+            if item_txt:
+                cur_group["items"].append(item_txt)
+            continue
+
+        if indent >= 1 and cur_group is not None:
+            comma_items = _split_comma_theme_items(st)
+            if comma_items:
+                cur_group["items"].extend(comma_items)
+            else:
+                cur_group["items"].append(st)
+            continue
+
+        if cur_group is not None and cur_group["title"]:
+            comma_items = _split_comma_theme_items(st)
+            if comma_items:
+                cur_group["items"].extend(comma_items)
+            else:
+                cur_group["items"].append(st)
+            continue
+
+    # H1タイトル行（例: # 〜一覧）など項目0件の親枠タイトルを除外
+    item_groups = [g for g in groups if len(g["items"]) > 0]
+    if len(item_groups) >= 2:
+        has_h2 = any(re.match(r'^#{2,}\s', g["title"]) for g in item_groups)
+        filtered = []
+        for g in groups:
+            if len(g["items"]) == 0:
+                if has_h2 and re.match(r'^#\s', g["title"]):
+                    continue
+                if re.search(r'(?:一覧|全\d+|カテゴリー|カテゴリ)', g["title"]):
+                    continue
+            filtered.append(g)
+        groups = filtered
+
+    seen_keys = set()
+    for g_idx, g in enumerate(groups):
+        base_k = str(g.get("key") or f"group_{g_idx}")
+        uniq_k = base_k
+        if uniq_k in seen_keys:
+            uniq_k = f"{base_k}__{g_idx}"
+        seen_keys.add(uniq_k)
+        g["key"] = uniq_k
+
+    if len(groups) >= 2:
+        return groups
+    if len(groups) == 1 and len(groups[0]["items"]) >= 2:
+        return groups
+
+    # 見出し・箇条書きがない場合でも「○○,○○,○○」形式のカンマ区切りなら順番リストとして抽出
+    flat_comma_items = []
+    for _, st, _, is_blank in non_empty:
+        if is_blank:
+            continue
+        c_parts = _split_comma_theme_items(st)
+        if c_parts:
+            flat_comma_items.extend(c_parts)
+    if len(flat_comma_items) >= 2:
+        return [{"title": "", "key": "__flat__", "description": "", "is_explicit": False, "items": flat_comma_items}]
+
+    return []
+
+
+def _get_ai_theme_state_path(account_name, base_dir=BASE_DIR):
+    clean_acc = sanitize_account_folder_name(account_name) or "default"
+    log_dir = os.path.join(base_dir or BASE_DIR, "log")
+    os.makedirs(log_dir, exist_ok=True)
+    return os.path.join(log_dir, f"{clean_acc}_ai_theme_state.json")
+
+
+def _select_ai_theme_step(account_name, raw_theme, base_dir=BASE_DIR):
+    raw_clean = str(raw_theme or "").strip()
+    groups = _parse_ai_theme_hierarchy(raw_clean)
+    if not groups:
+        return raw_clean, None
+
+    state_path = _get_ai_theme_state_path(account_name, base_dir=base_dir)
+    state = {}
+    if os.path.exists(state_path):
+        try:
+            with open(state_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                state = loaded
+        except Exception:
+            state = {}
+
+    current_keys = [g["key"] for g in groups]
+    current_key_set = set(current_keys)
+    sub_cursors = state.get("sub_cursors") if isinstance(state.get("sub_cursors"), dict) else {}
+
+    if len(groups) == 1:
+        t_idx = 0
+    else:
+        next_key = str(state.get("next_theme_key") or "")
+        matched_idx = next((i for i, g in enumerate(groups) if g["key"] == next_key), None)
+        if matched_idx is not None:
+            t_idx = matched_idx
+        elif not next_key:
+            t_idx = 0
+        else:
+            prev_keys = state.get("theme_keys") if isinstance(state.get("theme_keys"), list) else list(sub_cursors.keys())
+            overlap_cnt = sum(1 for k in prev_keys if k in current_key_set)
+            if prev_keys and overlap_cnt * 2 >= len(current_keys):
+                try:
+                    t_idx = int(state.get("theme_idx") or 0) % len(groups)
+                except Exception:
+                    t_idx = 0
+            else:
+                t_idx = 0
+                sub_cursors = {}
+
+    grp = groups[t_idx]
+
+    if grp["items"]:
+        try:
+            s_idx = int(sub_cursors.get(grp["key"]) or 0) % len(grp["items"])
+        except Exception:
+            s_idx = 0
+        item_txt = grp["items"][s_idx]
+        sel_parts = []
+        if grp["title"]:
+            sel_parts.append(grp["title"])
+        if grp.get("description"):
+            sel_parts.append(grp["description"])
+        sel_parts.append(f"・{item_txt}")
+        selected_text = "\n".join(sel_parts)
+        next_sub_idx = (s_idx + 1) % len(grp["items"])
+        short_title = re.sub(r'^[■◆▼★☆◎□◇●○▶▷\s]+', '', grp["title"]).strip() if grp["title"] else "項目"
+        step_label = f"{short_title} / {item_txt}" if grp["title"] else item_txt
+    else:
+        s_idx = 0
+        item_txt = ""
+        sel_parts = []
+        if grp["title"]:
+            sel_parts.append(grp["title"])
+        if grp.get("description"):
+            sel_parts.append(grp["description"])
+        selected_text = "\n".join(sel_parts) if sel_parts else grp["title"]
+        next_sub_idx = 0
+        step_label = re.sub(r'^[■◆▼★☆◎□◇●○▶▷\s]+', '', grp["title"]).strip()
+
+    next_t_idx = (t_idx + 1) % len(groups)
+    next_grp = groups[next_t_idx]
+    if next_grp["items"]:
+        if len(groups) == 1:
+            next_grp_sub_idx = next_sub_idx
+        else:
+            try:
+                next_grp_sub_idx = int(sub_cursors.get(next_grp["key"]) or 0) % len(next_grp["items"])
+            except Exception:
+                next_grp_sub_idx = 0
+        next_item_text = next_grp["items"][next_grp_sub_idx]
+    else:
+        next_grp_sub_idx = 0
+        next_item_text = ""
+
+    step_info = {
+        "state_path": state_path,
+        "account_name": str(account_name or ""),
+        "theme_idx": t_idx,
+        "total_themes": len(groups),
+        "sub_idx": s_idx,
+        "total_items": len(grp["items"]),
+        "theme_key": grp["key"],
+        "theme_keys": current_keys,
+        "reset_sub_cursors": (t_idx == 0 and not sub_cursors and bool(state)),
+        "theme_title": grp["title"],
+        "item_text": item_txt,
+        "step_label": step_label[:80],
+        "next_theme_idx": next_t_idx,
+        "next_theme_key": next_grp["key"],
+        "next_theme_title": next_grp["title"],
+        "next_sub_idx": next_sub_idx,
+        "next_item_idx": next_grp_sub_idx,
+        "next_total_items": len(next_grp["items"]),
+        "next_item_text": next_item_text,
+    }
+    return selected_text, step_info
+
+
+def _commit_ai_theme_step(step_info):
+    if not isinstance(step_info, dict) or not step_info.get("state_path"):
+        return False
+    sp = step_info["state_path"]
+    try:
+        os.makedirs(os.path.dirname(sp), exist_ok=True)
+        state = {}
+        if os.path.exists(sp):
+            try:
+                with open(sp, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    state = loaded
+            except Exception:
+                state = {}
+        if step_info.get("reset_sub_cursors"):
+            sub_cursors = {}
+        else:
+            sub_cursors = state.get("sub_cursors") if isinstance(state.get("sub_cursors"), dict) else {}
+        t_key = str(step_info.get("theme_key") or "")
+        if t_key:
+            sub_cursors[t_key] = int(step_info.get("next_sub_idx") or 0)
+        state["theme_idx"] = int(step_info.get("next_theme_idx") or 0)
+        state["next_theme_key"] = str(step_info.get("next_theme_key") or "")
+        if isinstance(step_info.get("theme_keys"), list):
+            state["theme_keys"] = list(step_info["theme_keys"])
+        state["sub_cursors"] = sub_cursors
+        state["last_label"] = str(step_info.get("step_label") or "")
+        state["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        tmp_sp = sp + ".tmp"
+        with open(tmp_sp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_sp, sp)
+        return True
+    except Exception:
+        return False
+
+
+def _build_ai_generation_prompt(account_name, ai_cfg, prompt_row=None, base_dir=BASE_DIR, theme_step_out=None):
+    blocks = []
     sections = (ai_cfg or {}).get("prompt_sections") or {}
 
     has_any_section = False
     for sec_key, sec_label, _def_val in AI_PROMPT_SECTION_META:
         s_val = str(sections.get(sec_key) or "").strip()
+        if sec_key == "theme" and s_val:
+            selected_theme, step_info = _select_ai_theme_step(account_name, s_val, base_dir=base_dir)
+            s_val = selected_theme
+            if step_info and isinstance(theme_step_out, dict):
+                theme_step_out.clear()
+                theme_step_out.update(step_info)
         if s_val:
             has_any_section = True
-            blocks.append(f"【{sec_label}】\n{s_val}")
+            if sec_key in AI_RAW_NO_HEADER_KEYS:
+                blocks.append(s_val)
+            else:
+                blocks.append(f"【{sec_label}】\n{s_val}")
 
     custom_inst = ""
     if isinstance(prompt_row, dict):
         custom_inst = str(prompt_row.get("prompt") or "").strip()
 
-    if custom_inst and custom_inst != str(sections.get("prompt") or "").strip():
+    if custom_inst and custom_inst != str(sections.get("creation_instruction") or "").strip():
         blocks.append(f"【今回の個別作成指示・テーマ】\n{custom_inst}")
     elif not has_any_section:
-        blocks.append("【プロンプト】\n自然な日本語のThreads投稿文を1つ作成してください。")
+        blocks.append("【ポスト作成指示】\n自然な日本語のThreads投稿文を1つ作成してください。")
 
     return "\n\n".join(blocks)
 
@@ -744,12 +1555,27 @@ def _dismiss_ai_window_modals(page, engine):
         'button:has-text("Get started")',
         'button:has-text("Start chatting")',
         'button:has-text("Start")',
+        'button:has-text("Continue as guest")',
+        'button:has-text("Continue as Guest")',
+        'button:has-text("Try without account")',
+        'button:has-text("Use without account")',
+        'button:has-text("Stay logged out")',
+        'a:has-text("Stay logged out")',
+        'button:has-text("Maybe later")',
+        'button:has-text("Not now")',
+        'button:has-text("Skip")',
+        'button:has-text("スキップ")',
+        'button:has-text("ゲストとして続行")',
+        'button:has-text("ログインせずに続ける")',
         'button:has-text("はじめる")',
         'button:has-text("チャットを開始")',
         'button:has-text("同意して続ける")',
         'button:has-text("Agree and Continue")',
         'button:has-text("Accept all")',
         'button:has-text("Accept All")',
+        'button:has-text("Reject all")',
+        'button:has-text("Reject All")',
+        'button:has-text("すべて拒否")',
         'button:has-text("Consent")',
         'button:has-text("I agree")',
         'button:has-text("I Agree")',
@@ -762,29 +1588,73 @@ def _dismiss_ai_window_modals(page, engine):
         'button:has-text("Next")',
         'button:has-text("次へ")',
         'button:has-text("Got it")',
+        'button:has-text("Dismiss")',
         'button:has-text("OK")',
+        'button[aria-label="Close" i]',
+        'button[aria-label="閉じる"]',
+        'button:has-text("Close")',
         'button:has-text("閉じる")',
     ]
-    for _pass in range(3 if engine == "duckai" else 2):
+    for _pass in range(3 if engine in ("duckai", "talkai", "deepai", "venice") else 2):
         clicked_any = False
         for ok_sel in consent_selectors:
             try:
                 loc = page.locator(ok_sel).first
-                if loc.is_visible(timeout=400):
+                if loc.is_visible(timeout=350):
                     loc.click(force=True)
                     clicked_any = True
-                    time.sleep(0.5)
+                    time.sleep(0.4)
             except Exception:
                 pass
         if not clicked_any:
             break
 
 
+def _detect_ready_runtime_engines(cdp_port=AI_WINDOW_CDP_PORT):
+    """既にAI専用Windowで開いているWeb AIタブや、ローカル起動中のOllama/LM Studioを高速検出する。"""
+    import urllib.request
+    ready = set()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(cdp_port)}/json", timeout=0.4) as res:
+            if res.status == 200:
+                tabs = json.loads(res.read().decode("utf-8", errors="replace")) or []
+                for tab in tabs:
+                    if not isinstance(tab, dict) or tab.get("type") not in ("page", None):
+                        continue
+                    t_url = str(tab.get("url") or "").lower()
+                    if not t_url or any(ak in t_url for ak in ("accounts.google.com", "login.microsoftonline.com", "/auth/", "/signin", "/login")):
+                        continue
+                    for eng, domains in _AI_WINDOW_DOMAIN_MATCHERS.items():
+                        if any(dk in t_url for dk in domains):
+                            ready.add(eng)
+    except Exception:
+        pass
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=0.3) as res:
+            if res.status == 200:
+                data = json.loads(res.read().decode("utf-8", errors="replace")) or {}
+                if isinstance(data, dict) and data.get("models"):
+                    ready.add("ollama")
+    except Exception:
+        pass
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:1234/v1/models", timeout=0.3) as res:
+            if res.status == 200:
+                data = json.loads(res.read().decode("utf-8", errors="replace")) or {}
+                if isinstance(data, dict) and data.get("data"):
+                    ready.add("lmstudio")
+    except Exception:
+        pass
+    return ready
+
+
 def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=BASE_DIR, log_func=print):
+    global _AI_WINDOW_USED_SEQ
+    _AI_WINDOW_USED_SEQ += 1
     ensure_fixed_ai_window_launched(
         base_dir=base_dir,
         cdp_port=AI_WINDOW_CDP_PORT,
-        initial_url=AI_ENGINE_DEFAULTS.get(engine, {}).get("web_url") or "https://duckduckgo.com/?q=DuckDuckGo+AI+Chat&ia=chat",
+        initial_url=AI_ENGINE_DEFAULTS.get(engine, {}).get("web_url") or "https://duck.ai/",
         log_func=log_func,
     )
     if not playwright_obj:
@@ -805,6 +1675,58 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力を取得しました ({len(out)}文字)")
                 return out
             raise RuntimeError("chrome_builtin から空応答")
+        clipboard_hook_js = """() => {
+            window.__aiAutoCapturedText = '';
+            if (window.__aiAutoClipboardHooked) return;
+            window.__aiAutoClipboardHooked = true;
+            try {
+                const clipProto = (typeof Clipboard !== 'undefined' && Clipboard.prototype) ? Clipboard.prototype : null;
+                const origProtoWrite = clipProto && clipProto.writeText ? clipProto.writeText : null;
+                if (clipProto && origProtoWrite) {
+                    clipProto.writeText = async function(text) {
+                        window.__aiAutoCapturedText = String(text || '');
+                        try { return await origProtoWrite.call(this, text); } catch (e) {}
+                    };
+                } else if (navigator.clipboard && navigator.clipboard.writeText) {
+                    const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+                    navigator.clipboard.writeText = async function(text) {
+                        window.__aiAutoCapturedText = String(text || '');
+                        try { return await origWrite(text); } catch (e) {}
+                    };
+                }
+                const origProtoWriteItems = clipProto && clipProto.write ? clipProto.write : null;
+                if (clipProto && origProtoWriteItems) {
+                    clipProto.write = async function(items) {
+                        try {
+                            for (const item of (items || [])) {
+                                if (item && item.types && item.types.includes('text/plain')) {
+                                    const blob = await item.getType('text/plain');
+                                    window.__aiAutoCapturedText = await blob.text();
+                                    break;
+                                }
+                            }
+                        } catch (e) {}
+                        try { return await origProtoWriteItems.call(this, items); } catch (e) {}
+                    };
+                }
+                document.addEventListener('copy', () => {
+                    try {
+                        const sel = window.getSelection ? String(window.getSelection() || '').trim() : '';
+                        if (sel && sel.length >= 10) window.__aiAutoCapturedText = sel;
+                    } catch (e) {}
+                }, true);
+            } catch (e) {}
+        }"""
+        try:
+            ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+        except Exception:
+            pass
+        if not getattr(ctx, "_ai_init_hook_installed", False):
+            try:
+                ctx.add_init_script(f"({clipboard_hook_js})();")
+                setattr(ctx, "_ai_init_hook_installed", True)
+            except Exception:
+                pass
         target_url = AI_ENGINE_DEFAULTS.get(engine, {}).get("web_url") or "https://chatgpt.com/"
         domain_keys = _AI_WINDOW_DOMAIN_MATCHERS.get(engine) or (
             (target_url.split("/")[2].replace("www.", ""),) if "://" in target_url else ()
@@ -828,13 +1750,39 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
             except Exception:
                 pass
             page.goto(target_url, timeout=45000, wait_until="domcontentloaded")
-            time.sleep(2.0)
+            time.sleep(1.5)
         else:
             try:
                 page.bring_to_front()
             except Exception:
                 pass
-            time.sleep(0.8)
+            time.sleep(0.5)
+            if engine in ("duckai", "talkai", "deepai"):
+                try:
+                    has_err = page.evaluate("""() => {
+                        const txt = (document.body ? (document.body.innerText || '') : '').toLowerCase();
+                        return /something went wrong|too many requests|rate limit|an error occurred|try again later|エラーが発生/.test(txt);
+                    }""")
+                    if has_err:
+                        page.goto(target_url, timeout=45000, wait_until="domcontentloaded")
+                        time.sleep(1.5)
+                except Exception:
+                    pass
+                for nc_sel in [
+                    'button[aria-label*="New chat" i]',
+                    'button[aria-label*="新しいチャット"]',
+                    'button:has-text("New Chat")',
+                    'button:has-text("新しいチャット")',
+                    'a:has-text("New Chat")',
+                ]:
+                    try:
+                        nc = page.locator(nc_sel).first
+                        if nc.is_visible(timeout=250) and nc.is_enabled(timeout=250):
+                            nc.click()
+                            time.sleep(0.5)
+                            break
+                    except Exception:
+                        pass
 
         input_selectors = [
             'textarea[name="prompt"]',
@@ -868,19 +1816,37 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                 for sel in input_selectors:
                     try:
                         cand = ctx_node.locator(sel).last
-                        if cand.is_visible(timeout=400):
+                        if cand.is_visible(timeout=350):
                             target_ctx = ctx_node
                             return cand
                     except Exception:
                         pass
             return None
 
+        def _is_bot_challenge():
+            try:
+                cur_u_low = (page.url or "").lower()
+                if any(ck in cur_u_low for ck in ("/cdn-cgi/challenge", "challenges.cloudflare.com", "__cf_chl")):
+                    return True
+                for fr in page.frames:
+                    fu = (fr.url or "").lower()
+                    if any(ck in fu for ck in ("challenges.cloudflare.com", "turnstile", "hcaptcha.com", "recaptcha")):
+                        return True
+                chk = page.evaluate("""() => {
+                    const title = (document.title || '').toLowerCase();
+                    const body = (document.body ? (document.body.innerText || '') : '').toLowerCase().slice(0, 1500);
+                    return /just a moment|attention required|checking your browser|verify you are human|please wait while your request|cloudflare ray id|enable javascript and cookies|人間であることを確認|ロボットではない/.test(title + ' ' + body);
+                }""")
+                return bool(chk)
+            except Exception:
+                return False
+
         def _is_login_wall():
             try:
                 cur_u_low = (page.url or "").lower()
                 if any(ak in cur_u_low for ak in ("accounts.google.com", "login.microsoftonline.com", "appleid.apple.com", "/auth/", "/signin", "/login")):
                     return True
-                if engine in ("chatgpt", "gemini", "claude", "grok", "deepseek", "qwen", "mistral", "perplexity"):
+                if engine in ("chatgpt", "gemini", "claude", "grok", "deepseek", "qwen", "mistral", "perplexity", "copilot", "venice"):
                     for l_sel in ['button:has-text("Log in")', 'button:has-text("Sign in")', 'a:has-text("Log in")', 'a:has-text("Sign in")', 'button:has-text("ログイン")', 'a:has-text("ログイン")']:
                         try:
                             if page.locator(l_sel).first.is_visible(timeout=250):
@@ -894,59 +1860,24 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
         _dismiss_ai_window_modals(page, engine)
         input_box = _find_input_box()
         if not input_box:
-            for _wait_inp in range(6):
+            for _wait_inp in range(10):
+                if _wait_inp >= 1 and _is_bot_challenge():
+                    raise RuntimeError(f"AI専用ウィンドウ({engine})でボット認証(Cloudflare/CAPTCHA)を検出したためスキップします")
                 if _wait_inp >= 2 and _is_login_wall():
                     raise RuntimeError(f"AI専用ウィンドウ({engine})はログインが必要な画面のため自動スキップします")
-                time.sleep(1.0)
+                time.sleep(0.8)
                 _dismiss_ai_window_modals(page, engine)
                 input_box = _find_input_box()
                 if input_box:
                     break
         if not input_box:
+            if _is_bot_challenge():
+                raise RuntimeError(f"AI専用ウィンドウ({engine})でボット認証(Cloudflare/CAPTCHA)を検出したためスキップします")
             raise RuntimeError(f"AI専用ウィンドウ({engine})で入力欄が見つかりません")
 
-        try:
-            ctx.grant_permissions(["clipboard-read", "clipboard-write"])
-        except Exception:
-            pass
         for hook_ctx in ([page] if target_ctx == page else [target_ctx, page]):
             try:
-                hook_ctx.evaluate("""() => {
-                    window.__aiAutoCapturedText = '';
-                    if (window.__aiAutoClipboardHooked) return;
-                    window.__aiAutoClipboardHooked = true;
-                    try {
-                        const clipProto = (typeof Clipboard !== 'undefined' && Clipboard.prototype) ? Clipboard.prototype : null;
-                        const origProtoWrite = clipProto && clipProto.writeText ? clipProto.writeText : null;
-                        if (clipProto && origProtoWrite) {
-                            clipProto.writeText = async function(text) {
-                                window.__aiAutoCapturedText = String(text || '');
-                                try { return await origProtoWrite.call(this, text); } catch (e) {}
-                            };
-                        } else if (navigator.clipboard && navigator.clipboard.writeText) {
-                            const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
-                            navigator.clipboard.writeText = async function(text) {
-                                window.__aiAutoCapturedText = String(text || '');
-                                try { return await origWrite(text); } catch (e) {}
-                            };
-                        }
-                        const origProtoWriteItems = clipProto && clipProto.write ? clipProto.write : null;
-                        if (clipProto && origProtoWriteItems) {
-                            clipProto.write = async function(items) {
-                                try {
-                                    for (const item of (items || [])) {
-                                        if (item && item.types && item.types.includes('text/plain')) {
-                                            const blob = await item.getType('text/plain');
-                                            window.__aiAutoCapturedText = await blob.text();
-                                            break;
-                                        }
-                                    }
-                                } catch (e) {}
-                                try { return await origProtoWriteItems.call(this, items); } catch (e) {}
-                            };
-                        }
-                    } catch (e) {}
-                }""")
+                hook_ctx.evaluate(clipboard_hook_js)
             except Exception:
                 pass
 
@@ -1045,53 +1976,69 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
             };
         }""")
 
-        input_box.click()
-        time.sleep(0.25)
-        try:
-            tag_name = input_box.evaluate("el => (el.tagName || '').toLowerCase()")
-        except Exception:
-            tag_name = "textarea"
-
-        if tag_name in ("textarea", "input"):
+        def _fill_and_submit_prompt():
+            input_box.click()
+            time.sleep(0.2)
             try:
-                input_box.fill(prompt_text)
-                cur_val = input_box.input_value()
-                if not cur_val or len(cur_val.strip()) < 10:
-                    raise ValueError("empty after fill")
+                t_name = input_box.evaluate("el => (el.tagName || '').toLowerCase()")
             except Exception:
-                input_box.click()
+                t_name = "textarea"
+
+            if t_name in ("textarea", "input"):
+                try:
+                    input_box.fill(prompt_text)
+                    cur_val = input_box.input_value()
+                    if not cur_val or len(cur_val.strip()) < 10:
+                        raise ValueError("empty after fill")
+                except Exception:
+                    input_box.click()
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    page.keyboard.insert_text(prompt_text)
+            else:
                 page.keyboard.press("Control+A")
                 page.keyboard.press("Backspace")
                 page.keyboard.insert_text(prompt_text)
-        else:
-            page.keyboard.press("Control+A")
-            page.keyboard.press("Backspace")
-            page.keyboard.insert_text(prompt_text)
-        time.sleep(0.5)
+            try:
+                input_box.evaluate("""el => {
+                    try {
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (e) {}
+                }""")
+            except Exception:
+                pass
+            time.sleep(0.35)
 
-        submitted = False
-        for send_sel in [
-            'button[data-testid="send-button"]', 'button[aria-label*="Send" i]',
-            'button[aria-label*="送信"]', 'button[type="submit"]',
-            'button:has-text("送信")', 'button:has-text("Send")',
-        ]:
-            try:
-                sb = target_ctx.locator(send_sel).last
-                if sb.is_visible(timeout=500) and sb.is_enabled(timeout=500):
-                    sb.click()
-                    submitted = True
-                    break
-            except Exception:
-                pass
-        if not submitted:
-            page.keyboard.press("Enter")
-            time.sleep(0.5)
-            try:
-                still_val = input_box.input_value() if tag_name in ("textarea", "input") else input_box.inner_text()
-                if still_val and len(still_val.strip()) > 20:
-                    page.keyboard.press("Control+Enter")
-            except Exception:
-                pass
+            submitted = False
+            for send_sel in [
+                'button#chatSubmitButton', '#chatSubmitButton',
+                'button[data-testid="send-button"]', 'button[data-testid*="submit" i]',
+                'button[aria-label*="Send" i]', 'button[aria-label*="Submit" i]',
+                'button[aria-label*="送信"]', 'button[title*="Send" i]', 'button[title*="送信"]',
+                'form button[type="submit"]', 'button[type="submit"]',
+                'button:has-text("送信")', 'button:has-text("Send")',
+            ]:
+                try:
+                    sb = target_ctx.locator(send_sel).last
+                    if sb.is_visible(timeout=400) and sb.is_enabled(timeout=400):
+                        sb.click()
+                        submitted = True
+                        break
+                except Exception:
+                    pass
+            if not submitted:
+                page.keyboard.press("Enter")
+                time.sleep(0.4)
+                try:
+                    still_val = input_box.input_value() if t_name in ("textarea", "input") else input_box.inner_text()
+                    if still_val and len(still_val.strip()) > 20:
+                        page.keyboard.press("Control+Enter")
+                except Exception:
+                    pass
+            return t_name
+
+        tag_name = _fill_and_submit_prompt()
 
         def _evaluate_ai_output(allow_body_diff=False):
             return target_ctx.evaluate("""(args) => {
@@ -1103,8 +2050,13 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                 const promptCompact = promptFull.replace(/\\s+/g, '');
                 const promptLines = promptFull.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
                 const promptLineSet = new Set(promptLines);
-                const promptHeaderRe = /^【(?:作成方針（自動選定）|キャラ設定|ターゲット層|自店の強み・アピールポイント（USP）|自店の強み・アピールポイント\(USP\)|投稿テーマ（切り口）|投稿テーマ\(切り口\)|具体的なCTA（行動喚起）|具体的なCTA\(行動喚起\)|投稿の目的|口調・文体ルール|プロンプト|お手本サンプル|NGルール|出力ルール|今回の個別作成指示・テーマ)】/;
+                const promptHeaderRe = /^【(?:導入文|導入文（固定プロンプト）|固定プロンプト（冒頭指示）|固定プロンプト\\(冒頭指示\\)|固定プロンプト|冒頭指示|あなたの役割|役割|キャラ設定|ターゲット層|ポストの目的|投稿の目的|アカウント知識DB|自店の強み・アピールポイント（USP）|自店の強み・アピールポイント\\(USP\\)|投稿テーマ（切り口）|投稿テーマ\\(切り口\\)|具体的なCTA（行動喚起）|具体的なCTA\\(行動喚起\\)|口調・文体ルール|今回のポスト条件・依頼内容|ポスト作成指示|プロンプト|作成方針（自動選定）|作成方針\\(自動選定\\)|作成方針|お手本サンプル|NGルール|出力ルール|今回の個別作成指示・テーマ)】/;
                 const endMarker = '選んだ1つのポストの本文のみを出力してください。';
+                const anchorCandidates = [
+                    '※出力は投稿するメッセージ本文のみ',
+                    ...promptLines.filter(x => x.length >= 10).slice(-3),
+                    endMarker
+                ];
                 const uiNoise = new Set([
                     'copy', 'コピー', 'コピーしました', 'copied', 'regenerate', '再生成',
                     'like', 'dislike', 'share', '共有', 'edit', '編集', 'send', '送信',
@@ -1126,8 +2078,20 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                 ]);
                 const modelBadgeRe = /^(?:gpt-[\\w.-]+|claude[\\s-][\\w.-]+|gemini[\\s-][\\w.-]+|llama[\\s-][\\w.-]+|mixtral[\\s-][\\w.-]+|mistral[\\s-][\\w.-]+|qwen[\\s-]?[\\w.-]+|deepseek[\\s-]?[\\w.-]+|o[134](?:-[\\w.-]+)?)(?:\\s+[a-z0-9._-]+){0,3}$/i;
                 const disclaimerRe = /すべてのチャットは非公開|aiは間違える可能性|all chats are private|ai can make mistakes|check important info/i;
+                const siteErrorRe = /something went wrong|too many requests|rate limit|an error occurred|try again later|エラーが発生|しばらくしてからもう一度|制限に達しました/i;
                 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'CANVAS', 'IFRAME']);
                 const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE', 'TR', 'DT', 'DD']);
+
+                const citationDomainBadgeRe = /^(?:https?:\\/\\/\\S+|www\\.\\S+|(?:[a-z0-9-]+\\.)+(?:com|net|org|jp|co\\.jp|ne\\.jp|or\\.jp|go\\.jp|ac\\.jp|lg\\.jp|ed\\.jp|gr\\.jp|co\\.uk|org\\.uk|gov\\.uk|ac\\.uk|com\\.au|net\\.au|com\\.tw|com\\.hk|com\\.sg|com\\.cn|co\\.kr|or\\.kr|co|so|info|io|ai|me|tv|biz|site|xyz|app|dev|tech|club|online|blog|news|edu|gov|uk|de|fr|kr|tw|cn|hk|sg|us|ca|au|cc|ly|to|gg|fm|wiki|tokyo|osaka|shop|work|life|style|media|press|link|click|page|store|pro|one|top|vip|jpn|world|live|studio|design|agency|company|group|center|guide|today)(?:\\/\\S*)?(?:\\s*[+＋]\\s*\\d+)?|[A-Za-z\\u3040-\\u30FF\\u4E00-\\u9FFF][^\\s。！？、,()（）【】「」『』]{0,28}\\s*[+＋]\\s*\\d{1,2}|\\[\\d{1,3}\\]|\\d{1,2}|出典|参考|ソース|引用|リンク|詳細|こちら|source|sources|link|ref|citation|more|\\+\\d+)$/i;
+                const sourcePlusCountRe = /(?:^|(?<=[\\s。！？!?、,」』）\\]]))[A-Za-z\\u3040-\\u30FF\\u4E00-\\u9FFF][^\\s。！？、,()（）【】「」『』]{0,28}\\s*[+＋]\\s*\\d{1,2}(?!\\s*(?:万|億|円|人|個|回|時間|日|年|月|分|秒|%|％|歳|才|件|枚|名))(?=$|[\\s、。！？,.\\)!）\\]」』】])/g;
+                const bareDomainTokenRe = /(?<![@a-z0-9_.-])(?:[a-z0-9-]+\\.)+(?:com|net|org|jp|co\\.jp|ne\\.jp|or\\.jp|go\\.jp|ac\\.jp|lg\\.jp|ed\\.jp|gr\\.jp|co\\.uk|org\\.uk|gov\\.uk|ac\\.uk|com\\.au|net\\.au|com\\.tw|com\\.hk|com\\.sg|com\\.cn|co\\.kr|or\\.kr|co|so|info|io|ai|me|tv|biz|site|xyz|app|dev|tech|club|online|blog|news|edu|gov|uk|de|fr|kr|tw|cn|hk|sg|us|ca|au|cc|ly|to|gg|fm|wiki|tokyo|osaka|shop|work|life|style|media|press|link|click|page|store|pro|one|top|vip|jpn|world|live|studio|design|agency|company|group|center|guide|today)(?:\\s*[+＋]\\s*\\d+)?(?=$|[\\s、。！？,.\\)!）\\]」』】])/gi;
+                const cardTrailingDomainRe = /(?:https?:\\/\\/[^\\s<>"'\\]\\)）」』】]+|(?<![@a-z0-9_.-])(?:www\\.)?(?:[a-z0-9-]+\\.)+(?:com|net|org|jp|co\\.jp|ne\\.jp|or\\.jp|go\\.jp|ac\\.jp|lg\\.jp|ed\\.jp|gr\\.jp|co\\.uk|org\\.uk|gov\\.uk|ac\\.uk|com\\.au|net\\.au|com\\.tw|com\\.hk|com\\.sg|com\\.cn|co\\.kr|or\\.kr|co|so|info|io|ai|me|tv|biz|site|xyz|app|dev|tech|club|online|blog|news|edu|gov|uk|de|fr|kr|tw|cn|hk|sg|us|ca|au|cc|ly|to|gg|fm|wiki|tokyo|osaka|shop|work|life|style|media|press|link|click|page|store|pro|one|top|vip|jpn|world|live|studio|design|agency|company|group|center|guide|today)(?:\\/[^\\s<>"'\\]\\)）」』】]*)?)(?:\\s*[+＋]\\s*\\d+)?\\s*$/i;
+                const sourceHdrLineRe = /^(?:[#>*\\s【\\[]*(?:さらに詳しく|もっと詳しく|詳しく(?:見る|読む)|詳細を?(?:見る|確認)|出典|ソース|参考(?:資料|文献|リンク|URL|サイト|記事|ページ)?|参照(?:元)?|引用(?:元)?|情報源|関連(?:リンク|記事|情報|URL|サイト|ページ)?|Learn\\s+more|Read\\s+more|Further\\s+reading|Related(?:\\s+(?:articles?|links?|topics?))?|Sources?|References?|Citations?|Links?)[】\\]*\\s:：]*)$/i;
+                const activePendingLineRe = /^(?:[🌐🔍🔎💭🤔⏳✨•・\\-\\s]*)(?:(?:ウェブ|web|インターネット|ネット)を?検索(?:中|しています|を実行中)|検索(?:中|しています|を実行中|結果を取得中)|(?:ページ|サイト|情報源|ソース|リンク|資料|参照先)を?(?:読み込み|読込|確認|取得|分析)(?:中|しています)|思考中|考え中|深く考えています|思考プロセス(?:を表示)?|推論中|分析中|生成中|作成中|準備中|処理中|読み込み中|読込中|応答を生成しています|回答を生成しています|回答を作成しています|文章を作成しています|少々お待ちください|しばらくお待ちください|searching(?:\\s+the\\s+web)?|browsing(?:\\s+the\\s+web)?|reading\\s+sources|checking\\s+sources|looking\\s+up|fetching|thinking|thought\\s+for\\s+[\\w\\s.]+|reasoning|analyzing|generating|loading|preparing|processing|please\\s+wait)[.。…!！\\s]*$/i;
+                const searchDoneLineRe = /^(?:[🌐🔍🔎✓✔•・\\-\\s]*)(?:検索済み|ウェブを検索しました|webを検索しました|web検索結果|検索結果|\\d+\\s*件の(?:結果|ソース|サイト|ページ)|searched(?:\\s+the\\s+web)?|web\\s+search\\s+results?|results?\\s+found|\\d+\\s+sources?)[.。:：\\s]*$/i;
+                const rawUrlRe = /https?:\\/\\/[^\\s<>"'\\]\\)）」』】、。！？]+/gi;
+                const wwwUrlRe = /\\bwww\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:\\/[^\\s<>"'\\]\\)）」』】、。！？]*)?/gi;
+                let sawActivePendingStatus = false;
 
                 function extractLiveText(rootNode) {
                     if (!rootNode) return '';
@@ -1149,8 +2113,36 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                             if (node.hidden || (node.getAttribute && node.getAttribute('aria-hidden') === 'true')) return;
                             const cls = node.classList;
                             if (cls && (cls.contains('sr-only') || cls.contains('visually-hidden'))) return;
+                            const clsStr = typeof node.className === 'string' ? node.className.toLowerCase() : '';
+                            const tidStr = (node.getAttribute && (node.getAttribute('data-testid') || '').toLowerCase()) || '';
+                            if (tidStr.includes('citation') || tidStr.includes('source') || tidStr.includes('related') || clsStr.includes('citation') || clsStr.includes('source-chip') || clsStr.includes('source-card') || clsStr.includes('sources') || clsStr.includes('grounding') || clsStr.includes('footnote') || clsStr.includes('link-card') || clsStr.includes('related-link')) return;
+                            if (tag === 'SUP' && /^\\s*(?:\\[?\\d{1,3}\\]?|\\+\\d+)\\s*$/.test(node.textContent || '')) return;
+                            if (tag === 'SECTION' || tag === 'DIV' || tag === 'UL' || tag === 'OL') {
+                                const firstEl = node.firstElementChild;
+                                const firstTxt = firstEl ? (firstEl.textContent || '').trim() : '';
+                                if (firstTxt && firstTxt.length <= 40 && sourceHdrLineRe.test(firstTxt)) {
+                                    const hasBigPara = Array.from(node.querySelectorAll('p')).some(p => (p.textContent || '').trim().length > 60);
+                                    if (!hasBigPara) return;
+                                }
+                            }
+                            if (tag === 'A') {
+                                const href = (node.getAttribute && (node.getAttribute('href') || '').trim()) || '';
+                                const aTxt = (node.textContent || '').trim();
+                                if (href.startsWith('http') || href.startsWith('//')) {
+                                    bareDomainTokenRe.lastIndex = 0;
+                                    if (!aTxt || citationDomainBadgeRe.test(aTxt)) return;
+                                    if (node.querySelector && node.querySelector('img, svg, div, span[class*="icon" i], span[class*="favicon" i]')) return;
+                                    if (bareDomainTokenRe.test(aTxt) || cardTrailingDomainRe.test(aTxt)) return;
+                                    if (node.closest && node.closest('[class*="source" i], [class*="citation" i], [class*="related" i], [class*="reference" i], [class*="link-card" i], [data-testid*="source" i], [data-testid*="citation" i], [data-testid*="related" i]')) return;
+                                }
+                            }
                             const role = node.getAttribute ? (node.getAttribute('role') || '').toLowerCase() : '';
                             if (role === 'button' && !(node.querySelector && node.querySelector('p, article, .markdown, .prose, blockquote'))) return;
+                            if ((role === 'link' || clsStr.includes('pill') || clsStr.includes('badge') || clsStr.includes('chip')) && (node.textContent || '').trim().length <= 40) {
+                                const bTxt = (node.textContent || '').trim();
+                                bareDomainTokenRe.lastIndex = 0;
+                                if (citationDomainBadgeRe.test(bTxt) || bareDomainTokenRe.test(bTxt)) return;
+                            }
                             try {
                                 const cs = window.getComputedStyle(node);
                                 if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
@@ -1188,7 +2180,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                         const p = markerIdx + endMarker.length;
                         cutPos = Math.max(cutPos, p);
                     }
-                    for (let k = promptLines.length - 1; k >= Math.max(0, promptLines.length - 6); k--) {
+                    for (let k = promptLines.length - 1; k >= Math.max(0, promptLines.length - 8); k--) {
                         const pl = promptLines[k];
                         if (pl && pl.length >= 8) {
                             const lpIdx = t.lastIndexOf(pl);
@@ -1203,24 +2195,96 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                         if (after.length < 4) return '';
                         t = after;
                     }
+                    t = t.replace(/[\\(（]\\s*\\[[^\\]]+\\]\\(\\s*https?:\\/\\/[^)\\s]+\\s*\\)(?:\\s*[+＋]\\s*\\d+)?\\s*[\\)）]/gi, '');
+                    t = t.replace(/\\[([^\\]]+)\\]\\(\\s*https?:\\/\\/[^)\\s]+\\s*\\)/gi, (_, lbl) => (citationDomainBadgeRe.test(String(lbl || '').trim()) ? '' : lbl));
+                    t = t.replace(/[\\(（\\[<]\\s*(?:https?:\\/\\/|www\\.)[^\\s\\)）\\]>]+\\s*[\\)）\\]>]/gi, '');
                     const outLines = [];
                     let nonEmptyCount = 0;
+                    let inSourceBlock = false;
+                    let inSearchBlock = false;
+                    let localActiveStatus = false;
                     for (const line of t.split(/\\r?\\n/)) {
-                        const s = line.trim();
-                        if (!s) { if (outLines.length > 0 && outLines[outLines.length - 1] !== '') outLines.push(''); continue; }
+                        let s = line.trim();
+                        if (!s) { inSearchBlock = false; if (outLines.length > 0 && outLines[outLines.length - 1] !== '') outLines.push(''); continue; }
+                        if (activePendingLineRe.test(s)) { localActiveStatus = true; inSearchBlock = true; continue; }
+                        if (searchDoneLineRe.test(s)) { inSearchBlock = true; continue; }
+                        if (inSearchBlock) {
+                            const isQueryOrSnippet = (!/[。！？!?]/.test(s) && s.length <= 80 && (s.split(/[\\s　]+/).filter(Boolean).length >= 3 || citationDomainBadgeRe.test(s) || s.length <= 28));
+                            if (isQueryOrSnippet || rawUrlRe.test(s) || wwwUrlRe.test(s) || cardTrailingDomainRe.test(s)) {
+                                rawUrlRe.lastIndex = 0; wwwUrlRe.lastIndex = 0;
+                                continue;
+                            }
+                            inSearchBlock = false;
+                        }
+                        if (sourceHdrLineRe.test(s)) { inSourceBlock = true; continue; }
+                        if (inSourceBlock) {
+                            if (rawUrlRe.test(s) || wwwUrlRe.test(s) || cardTrailingDomainRe.test(s) || /^(?:[・•◦‣▪▫\\-*]|\\[\\d{1,2}\\]|\\d{1,2}[.．)）:：])\\s*/.test(s) || (!/[。！？!?]/.test(s) && s.length <= 100)) {
+                                rawUrlRe.lastIndex = 0; wwwUrlRe.lastIndex = 0;
+                                continue;
+                            }
+                            inSourceBlock = false;
+                        }
+                        const cardMatch = cardTrailingDomainRe.exec(s);
+                        if (cardMatch) {
+                            const prefixPart = s.slice(0, cardMatch.index).trim();
+                            if (!prefixPart) {
+                                if (outLines.length > 0 && outLines[outLines.length - 1]) {
+                                    const prevLn = outLines[outLines.length - 1];
+                                    if (!/[。！？!?]/.test(prevLn) && (prevLn.length <= 65 || (prevLn.length <= 120 && (/[｜|]|(?:\\s[-—–/]\\s)/.test(prevLn) || prevLn.endsWith('...') || prevLn.endsWith('…'))))) {
+                                        outLines.pop();
+                                        if (outLines.length > 0 && outLines[outLines.length - 1] && outLines[outLines.length - 1].length <= 4 && !/[。！？!?]/.test(outLines[outLines.length - 1])) {
+                                            outLines.pop();
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            if (!/[。！？!?]/.test(prefixPart) && (/[｜|]|(?:\\s[-—–/]\\s)/.test(prefixPart) || prefixPart.length <= 160)) {
+                                continue;
+                            }
+                        }
+                        rawUrlRe.lastIndex = 0; wwwUrlRe.lastIndex = 0; bareDomainTokenRe.lastIndex = 0; sourcePlusCountRe.lastIndex = 0;
+                        s = s.replace(rawUrlRe, '').replace(wwwUrlRe, '').replace(bareDomainTokenRe, '').replace(sourcePlusCountRe, '').replace(/(?:\\[\\d{1,2}(?:\\s*,\\s*\\d{1,2})*\\])+/g, '').replace(/\\(\\s*\\)|（\\s*）|\\[\\s*\\]|【\\s*】/g, '').replace(/[ \\t]+([、。！？,\\.\\!\\?])/g, '$1').replace(/[ \\t]{2,}/g, ' ').trim();
+                        if (!s) continue;
                         nonEmptyCount++;
                         const sCompact = s.replace(/\\s+/g, '');
                         if (promptLineSet.has(s) || (sCompact.length >= 6 && promptCompact.includes(sCompact)) || promptHeaderRe.test(s) || s.includes('※出力は投稿するメッセージ本文のみ')) continue;
                         if (uiNoise.has(s.toLowerCase()) || uiNoise.has(s)) continue;
                         if (disclaimerRe.test(s)) continue;
                         if (s.length <= 36 && modelBadgeRe.test(s)) continue;
-                        outLines.push(line.trimEnd());
+                        outLines.push(s);
                     }
+                    if (localActiveStatus) { sawActivePendingStatus = true; }
                     const joined = outLines.join('\\n').trim();
                     if (!joined || (nonEmptyCount > 0 && outLines.length === 0)) return '';
+                    if (localActiveStatus && (joined.replace(/\\s+/g, '').length < 40 || !/[。！？!?]/.test(joined))) return '';
                     const jCompact = joined.replace(/\\s+/g, '');
                     if (jCompact.length >= 6 && promptCompact.includes(jCompact)) return '';
                     return joined;
+                }
+                function findLastPromptAnchorNode() {
+                    if (!document.body) return null;
+                    let anchorEl = null;
+                    try {
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+                        let tn;
+                        while ((tn = walker.nextNode())) {
+                            const val = (tn.nodeValue || '').trim();
+                            if (val.length < 6) continue;
+                            const par = tn.parentElement;
+                            if (!par || par.closest('textarea, input, nav, header, footer, aside, script, style')) continue;
+                            for (const anc of anchorCandidates) {
+                                if (anc && val.includes(anc)) { anchorEl = par; break; }
+                            }
+                        }
+                    } catch (e) {}
+                    return anchorEl;
+                }
+                const promptAnchorEl = findLastPromptAnchorNode();
+                function isStrictlyAfterPrompt(node) {
+                    if (!promptAnchorEl || !node) return true;
+                    if (promptAnchorEl === node || promptAnchorEl.contains(node) || (node.contains && node.contains(promptAnchorEl))) return false;
+                    try { return !!(promptAnchorEl.compareDocumentPosition(node) & 4); } catch (e) { return true; }
                 }
                 const SPECIFIC_SELS = [
                     '[data-message-author-role="assistant"] .markdown', '[data-message-author-role="assistant"] .prose',
@@ -1257,22 +2321,40 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     }
                 }
                 let bestText = '';
-                for (const sel of SPECIFIC_SELS) {
-                    const els = [];
-                    queryAllDeep(document, sel, els);
-                    const candList = [];
-                    for (const el of els) {
-                        const role = (el.getAttribute && (el.getAttribute('data-message-author-role') || '').toLowerCase()) || '';
-                        const tid = (el.getAttribute && (el.getAttribute('data-testid') || '').toLowerCase()) || '';
-                        if (role === 'user' || (tid.includes('user') && !tid.includes('assistant'))) continue;
-                        if (el.querySelector && el.querySelector('textarea, input')) continue;
-                        const raw = extractLiveText(el);
-                        if (!raw) continue;
-                        if (beforeSelCounts[raw] && beforeSelCounts[raw] > 0) continue;
-                        const cleaned = cleanCandidate(raw);
-                        if (cleaned.length >= 10) candList.push(cleaned);
+                for (const passStrict of (promptAnchorEl ? [true, false] : [false])) {
+                    for (const sel of SPECIFIC_SELS) {
+                        const els = [];
+                        queryAllDeep(document, sel, els);
+                        const candList = [];
+                        for (const el of els) {
+                            if (passStrict && !isStrictlyAfterPrompt(el)) continue;
+                            const role = (el.getAttribute && (el.getAttribute('data-message-author-role') || '').toLowerCase()) || '';
+                            const tid = (el.getAttribute && (el.getAttribute('data-testid') || '').toLowerCase()) || '';
+                            if (role === 'user' || (tid.includes('user') && !tid.includes('assistant'))) continue;
+                            if (el.querySelector && el.querySelector('textarea, input')) continue;
+                            const raw = extractLiveText(el);
+                            if (!raw) continue;
+                            if (beforeSelCounts[raw] && beforeSelCounts[raw] > 0) continue;
+                            const cleaned = cleanCandidate(raw);
+                            if (cleaned.length >= 10) candList.push(cleaned);
+                        }
+                        if (candList.length > 0) { bestText = candList[candList.length - 1]; break; }
                     }
-                    if (candList.length > 0) { bestText = candList[candList.length - 1]; break; }
+                    if (bestText) break;
+                }
+                if (!bestText && promptAnchorEl) {
+                    const postParts = [];
+                    try {
+                        const blocks = document.body.querySelectorAll('p, li, blockquote, pre');
+                        for (const b of blocks) {
+                            if (!isStrictlyAfterPrompt(b)) continue;
+                            if (b.closest('nav, header, footer, aside, button, form, textarea, input')) continue;
+                            const txt = extractLiveText(b);
+                            if (txt) postParts.push(txt);
+                        }
+                    } catch (e) {}
+                    const postClean = cleanCandidate(postParts.join('\\n'));
+                    if (postClean.length >= 10) bestText = postClean;
                 }
                 if (!bestText && args.allowBodyDiff) {
                     let combinedBody = '';
@@ -1302,11 +2384,25 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                         return !!(r && r.width > 2 && r.height > 2);
                     } catch (e) { return false; }
                 }
-                let isGenerating = false;
+                if (!sawActivePendingStatus && document.body) {
+                    try {
+                        const bodyTxtNow = extractLiveText(document.body);
+                        const usedB = Object.assign(Object.create(null), beforeBodyCounts);
+                        for (const ln of bodyTxtNow.split(/\\r?\\n/)) {
+                            const tln = ln.trim();
+                            if (!tln) continue;
+                            if (usedB[tln] && usedB[tln] > 0) { usedB[tln] -= 1; continue; }
+                            if (activePendingLineRe.test(tln)) { sawActivePendingStatus = true; break; }
+                        }
+                    } catch (e) {}
+                }
+                let isGenerating = sawActivePendingStatus;
                 const stopEls = [];
-                queryAllDeep(document, 'button[aria-label*="Stop" i], button[aria-label*="停止"], button[aria-label*="中止"], button[title*="Stop" i], button[title*="停止"], button[data-testid="stop-button"], button[data-testid*="stop" i], [role="button"][data-testid*="stop" i], [data-streaming="true"], [data-is-streaming="true"], .typing-indicator', stopEls);
-                for (const se of stopEls) {
-                    if (isTrulyActiveStop(se)) { isGenerating = true; break; }
+                queryAllDeep(document, 'button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="中止"], button[aria-label*="中断"], button[title*="Stop" i], button[title*="Cancel" i], button[title*="停止"], button[data-testid="stop-button"], button[data-testid*="stop" i], [role="button"][data-testid*="stop" i], [data-streaming="true"], [data-is-streaming="true"], [aria-busy="true"], [role="progressbar"], .result-streaming, [class*="streaming" i], [class*="typing" i], [class*="searching" i], .typing-indicator', stopEls);
+                if (!isGenerating) {
+                    for (const se of stopEls) {
+                        if (isTrulyActiveStop(se)) { isGenerating = true; break; }
+                    }
                 }
                 if (!isGenerating) {
                     const btns = [];
@@ -1314,7 +2410,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     for (const b of btns) {
                         try {
                             const bt = (b.innerText || '').trim().toLowerCase();
-                            if (bt === 'stop' || bt === 'stop generating' || bt === '停止' || bt === '中止' || bt === '生成を停止') {
+                            if (bt === 'stop' || bt === 'stop generating' || bt === 'cancel' || bt === '停止' || bt === '中止' || bt === '中断' || bt === '生成を停止') {
                                 if (isTrulyActiveStop(b)) { isGenerating = true; break; }
                             }
                         } catch (e) {}
@@ -1322,8 +2418,9 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                 }
                 function isUserMessageCopyBtn(b) {
                     try {
+                        if (promptAnchorEl && !isStrictlyAfterPrompt(b)) return true;
                         let p = b.parentElement;
-                        for (let d = 0; d < 4 && p; d++, p = p.parentElement) {
+                        for (let d = 0; d < 6 && p; d++, p = p.parentElement) {
                             const rAttr = (p.getAttribute && (p.getAttribute('data-message-author-role') || '')).toLowerCase();
                             const tAttr = (p.getAttribute && (p.getAttribute('data-testid') || '')).toLowerCase();
                             if (rAttr === 'user' || (tAttr.includes('user') && !tAttr.includes('assistant'))) return true;
@@ -1348,8 +2445,13 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                         return true;
                     } catch (e) { return false; }
                 });
-                const hasNewCopyBtn = visibleCopyBtns.length > (args.beforeCopyBtnCount || 0);
-                return { text: bestText, isGenerating, hasNewCopyBtn, copyBtnCount: visibleCopyBtns.length };
+                const hasNewCopyBtn = visibleCopyBtns.length > (args.beforeCopyBtnCount || 0) || (!!promptAnchorEl && visibleCopyBtns.length > 0);
+                let siteError = '';
+                if (!bestText) {
+                    const bodyLow = (document.body ? (document.body.innerText || '') : '').toLowerCase();
+                    if (siteErrorRe.test(bodyLow)) siteError = 'site_error';
+                }
+                return { text: bestText, isGenerating, hasNewCopyBtn, copyBtnCount: visibleCopyBtns.length, siteError };
             }""", {
                 "beforeSelTexts": before_snap.get("selTexts", []) if isinstance(before_snap, dict) else [],
                 "beforeBodyLines": before_snap.get("bodyLines", []) if isinstance(before_snap, dict) else [],
@@ -1359,17 +2461,42 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
             })
 
         def _filter_prompt_echo(raw_copied, fallback_text):
-            clean_fb = _strip_ai_ui_noise_lines(_strip_prompt_fragments(fallback_text or "", prompt_text=prompt_text))
-            c_txt = _strip_ai_ui_noise_lines(_strip_prompt_fragments(raw_copied or "", prompt_text=prompt_text))
+            clean_fb = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(_strip_ai_ui_noise_lines(_strip_prompt_fragments(fallback_text or "", prompt_text=prompt_text))))
+            c_txt = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(_strip_ai_ui_noise_lines(_strip_prompt_fragments(raw_copied or "", prompt_text=prompt_text))))
             if not c_txt or len(c_txt) < 10:
                 return clean_fb
             return c_txt
 
         def _try_copy_via_button(fallback_text):
-            clean_fb = _strip_ai_ui_noise_lines(_strip_prompt_fragments(fallback_text or "", prompt_text=prompt_text))
+            clean_fb = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(_strip_ai_ui_noise_lines(_strip_prompt_fragments(fallback_text or "", prompt_text=prompt_text))))
             try:
-                copied_raw = target_ctx.evaluate("""async () => {
+                copied_raw = target_ctx.evaluate("""async (args) => {
                     window.__aiAutoCapturedText = '';
+                    const promptLines = String((args && args.promptText) || '').split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
+                    const anchorCandidates = [
+                        '※出力は投稿するメッセージ本文のみ',
+                        ...promptLines.filter(x => x.length >= 10).slice(-3),
+                        '選んだ1つのポストの本文のみを出力してください。'
+                    ];
+                    let promptAnchorEl = null;
+                    try {
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+                        let tn;
+                        while ((tn = walker.nextNode())) {
+                            const val = (tn.nodeValue || '').trim();
+                            if (val.length < 6) continue;
+                            const par = tn.parentElement;
+                            if (!par || par.closest('textarea, input, nav, header, footer, aside, script, style')) continue;
+                            for (const anc of anchorCandidates) {
+                                if (anc && val.includes(anc)) { promptAnchorEl = par; break; }
+                            }
+                        }
+                    } catch (e) {}
+                    function isStrictlyAfterPrompt(node) {
+                        if (!promptAnchorEl || !node) return true;
+                        if (promptAnchorEl === node || promptAnchorEl.contains(node) || (node.contains && node.contains(promptAnchorEl))) return false;
+                        try { return !!(promptAnchorEl.compareDocumentPosition(node) & 4); } catch (e) { return true; }
+                    }
                     const copySel = 'button[aria-label*="Copy" i], button[aria-label*="コピー"], button[aria-label*="クリップボード"], button[aria-label*="clipboard" i], button[title*="Copy" i], button[title*="コピー"], button[data-testid*="copy" i]';
                     function collectCopyBtns(root, out) {
                         try { root.querySelectorAll(copySel).forEach(el => out.push(el)); } catch (e) {}
@@ -1377,8 +2504,9 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     }
                     function isUserCopyBtn(b) {
                         try {
+                            if (promptAnchorEl && !isStrictlyAfterPrompt(b)) return true;
                             let p = b.parentElement;
-                            for (let d = 0; d < 4 && p; d++, p = p.parentElement) {
+                            for (let d = 0; d < 6 && p; d++, p = p.parentElement) {
                                 const rAttr = (p.getAttribute && (p.getAttribute('data-message-author-role') || '')).toLowerCase();
                                 const tAttr = (p.getAttribute && (p.getAttribute('data-testid') || '')).toLowerCase();
                                 if (rAttr === 'user' || (tAttr.includes('user') && !tAttr.includes('assistant'))) return true;
@@ -1408,7 +2536,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     if (!targetBtn) return '';
                     targetBtn.scrollIntoView({ block: 'center' });
                     targetBtn.click();
-                    await new Promise(res => setTimeout(res, 220));
+                    await new Promise(res => setTimeout(res, 180));
                     if (window.__aiAutoCapturedText && window.__aiAutoCapturedText.trim()) {
                         return window.__aiAutoCapturedText.trim();
                     }
@@ -1416,13 +2544,13 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                         if (navigator.clipboard && navigator.clipboard.readText) {
                             const clipTxt = await Promise.race([
                                 navigator.clipboard.readText(),
-                                new Promise(res => setTimeout(() => res(''), 500))
+                                new Promise(res => setTimeout(() => res(''), 400))
                             ]);
                             if (clipTxt && String(clipTxt).trim()) return String(clipTxt).trim();
                         }
                     } catch (e) {}
                     return '';
-                }""")
+                }""", {"promptText": prompt_text})
                 resolved = _filter_prompt_echo(copied_raw, clean_fb)
                 if resolved and len(resolved) >= 10:
                     return resolved
@@ -1431,52 +2559,126 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
             return clean_fb
 
         last_txt = ""
+        last_is_gen = False
         clean_stable_ticks = 0
         unchanged_ticks = 0
         eval_err_logged = False
         copy_probe_ticks = 0
-        time.sleep(0.35)
-        for tick in range(240):
+        retried_submit = False
+        time.sleep(0.4)
+        for tick in range(180):
             time.sleep(0.5)
             try:
-                ext = _evaluate_ai_output(allow_body_diff=(tick >= 4))
+                ext = _evaluate_ai_output(allow_body_diff=(tick >= 2))
             except Exception as e_eval:
                 if not eval_err_logged and log_func:
                     log_func(f"[WARN] [AI専用Window:{engine}] 応答監視中に一時エラー: {e_eval}")
                     eval_err_logged = True
-                ext = {"text": "", "isGenerating": False, "hasNewCopyBtn": False, "copyBtnCount": 0}
-            cur_txt = _strip_ai_ui_noise_lines(str((ext or {}).get("text") or "").strip()) if isinstance(ext, dict) else ""
+                ext = {"text": "", "isGenerating": False, "hasNewCopyBtn": False, "copyBtnCount": 0, "siteError": ""}
+            raw_cur_txt = _strip_ai_ui_noise_lines(str((ext or {}).get("text") or "").strip()) if isinstance(ext, dict) else ""
             is_gen = bool((ext or {}).get("isGenerating")) if isinstance(ext, dict) else False
             has_new_copy = bool((ext or {}).get("hasNewCopyBtn")) if isinstance(ext, dict) else False
-            if (not cur_txt or len(cur_txt) < 10) and not is_gen and has_new_copy and tick >= 10:
+            site_err = str((ext or {}).get("siteError") or "") if isinstance(ext, dict) else ""
+            if raw_cur_txt and _is_ai_pending_placeholder(raw_cur_txt):
+                cur_txt = ""
+                is_gen = True
+            else:
+                cur_txt = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(raw_cur_txt))
+                if cur_txt and _is_ai_pending_placeholder(cur_txt):
+                    cur_txt = ""
+                    is_gen = True
+            if site_err and not cur_txt and tick >= 8:
+                raise RuntimeError(f"{engine} (固定AIウィンドウ) でサイトエラー/利用制限を検出しました")
+            if not cur_txt and tick == 8 and _is_bot_challenge():
+                raise RuntimeError(f"{engine} (固定AIウィンドウ) でボット認証(Cloudflare/CAPTCHA)を検出しました")
+            if not cur_txt and not last_txt and not retried_submit and tick == 12:
+                try:
+                    still_v = input_box.input_value() if tag_name in ("textarea", "input") else input_box.inner_text()
+                    if still_v and len(still_v.strip()) > 20:
+                        retried_submit = True
+                        page.keyboard.press("Enter")
+                        time.sleep(0.3)
+                        for sb_sel in (
+                            'button#chatSubmitButton', '#chatSubmitButton',
+                            'button[data-testid="send-button"]', 'button[data-testid*="submit" i]',
+                            'button[aria-label*="Send" i]', 'button[aria-label*="Submit" i]',
+                            'form button[type="submit"]', 'button[type="submit"]',
+                        ):
+                            try:
+                                sb2 = target_ctx.locator(sb_sel).last
+                                if sb2.is_visible(timeout=200) and sb2.is_enabled(timeout=200):
+                                    sb2.click()
+                                    break
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            if cur_txt and _is_ai_refusal_response(cur_txt):
+                raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したため即座にスキップします")
+            if (not cur_txt or len(cur_txt) < 12) and not is_gen and has_new_copy and tick >= 8:
                 copy_probe_ticks += 1
-                if copy_probe_ticks in (1, 6, 14):
+                if copy_probe_ticks in (1, 5, 10):
                     probed = _try_copy_via_button("")
-                    if probed and len(probed) >= 10:
-                        if log_func:
-                            log_func(f"[INFO] 🤖 [AI専用Window] {engine} のコピーボタンから本文を取得しました ({len(probed)}文字)")
-                        return probed
-            if cur_txt and len(cur_txt) >= 10:
+                    if probed and _is_ai_refusal_response(probed):
+                        raise RuntimeError(f"{engine} (固定AIウィンドウ) が生成不可/ポリシー制限を返したためスキップします")
+                    if probed and len(probed) >= 12 and not _is_ai_pending_placeholder(probed):
+                        time.sleep(0.8)
+                        probed2 = _try_copy_via_button(probed)
+                        try:
+                            ext_chk = _evaluate_ai_output(allow_body_diff=True)
+                            gen_chk = bool((ext_chk or {}).get("isGenerating")) if isinstance(ext_chk, dict) else False
+                        except Exception:
+                            gen_chk = False
+                        if not gen_chk and probed2 and probed2 == probed:
+                            if log_func:
+                                log_func(f"[INFO] 🤖 [AI専用Window] {engine} のコピーボタンから出力完了本文を取得しました ({len(probed2)}文字)")
+                            return probed2
+                        if probed2:
+                            last_txt = probed2
+            if cur_txt and len(cur_txt) >= 12:
+                last_is_gen = is_gen
                 if cur_txt == last_txt:
                     unchanged_ticks += 1
                     clean_stable_ticks = 0 if is_gen else (clean_stable_ticks + 1)
                     ready_clean = (not is_gen) and (
-                        (has_new_copy and clean_stable_ticks >= 2) or (clean_stable_ticks >= 4)
+                        (has_new_copy and clean_stable_ticks >= 4) or (clean_stable_ticks >= 6)
                     )
-                    ready_cap = (has_new_copy and unchanged_ticks >= 5) or (unchanged_ticks >= 10)
+                    ready_cap = (len(cur_txt) >= 45 and bool(re.search(r'[。！？!?]', cur_txt))) and (
+                        (has_new_copy and unchanged_ticks >= 14) or (unchanged_ticks >= 24)
+                    )
                     if ready_clean or ready_cap:
-                        time.sleep(0.35)
+                        time.sleep(0.6)
                         try:
-                            ext2 = _evaluate_ai_output(allow_body_diff=(tick >= 4))
+                            ext2 = _evaluate_ai_output(allow_body_diff=(tick >= 2))
                         except Exception:
                             ext2 = ext
-                        cur_txt2 = _strip_ai_ui_noise_lines(str((ext2 or {}).get("text") or "").strip()) if isinstance(ext2, dict) else cur_txt
+                        raw_cur_txt2 = _strip_ai_ui_noise_lines(str((ext2 or {}).get("text") or "").strip()) if isinstance(ext2, dict) else cur_txt
                         is_gen2 = bool((ext2 or {}).get("isGenerating")) if isinstance(ext2, dict) else False
+                        if raw_cur_txt2 and _is_ai_pending_placeholder(raw_cur_txt2):
+                            last_txt = ""
+                            clean_stable_ticks = 0
+                            unchanged_ticks = 0
+                            continue
+                        cur_txt2 = _strip_ai_urls_and_citations(_strip_ai_search_status_blocks(raw_cur_txt2))
+                        if cur_txt2 and _is_ai_pending_placeholder(cur_txt2):
+                            last_txt = ""
+                            clean_stable_ticks = 0
+                            unchanged_ticks = 0
+                            continue
                         if cur_txt2 == cur_txt and (not is_gen2 or ready_cap):
+                            if _is_ai_refusal_response(cur_txt2):
+                                raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したためスキップします")
                             final_txt = _try_copy_via_button(cur_txt2)
-                            if final_txt:
+                            if final_txt and abs(len(final_txt) - len(cur_txt2)) > 3:
+                                time.sleep(0.6)
+                                final_txt2 = _try_copy_via_button(cur_txt2)
+                                if final_txt2:
+                                    final_txt = final_txt2
+                            if _is_ai_refusal_response(final_txt):
+                                raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したためスキップします")
+                            if final_txt and len(final_txt.strip()) >= 10 and not _is_ai_pending_placeholder(final_txt):
                                 if log_func:
-                                    log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力完了を確認し本文のみを取得しました ({len(final_txt)}文字)")
+                                    log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力完了と文章安定を確認しました ({len(final_txt)}文字)")
                                 return final_txt
                         else:
                             if cur_txt2:
@@ -1487,11 +2689,16 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, base_dir=
                     last_txt = cur_txt
                     clean_stable_ticks = 0
                     unchanged_ticks = 0
-        if last_txt and len(last_txt) >= 10:
+        if last_txt and len(last_txt) >= 12 and not _is_ai_pending_placeholder(last_txt) and (not last_is_gen or (unchanged_ticks >= 16 and len(last_txt) >= 45)):
+            if _is_ai_refusal_response(last_txt):
+                raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したためスキップします")
             final_txt = _try_copy_via_button(last_txt) or last_txt
-            if log_func:
-                log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力を取得しました ({len(final_txt)}文字)")
-            return final_txt
+            if _is_ai_refusal_response(final_txt):
+                raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したためスキップします")
+            if final_txt and len(final_txt.strip()) >= 10 and not _is_ai_pending_placeholder(final_txt):
+                if log_func:
+                    log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力を取得しました ({len(final_txt)}文字)")
+                return final_txt
         raise RuntimeError(f"{engine} (固定AIウィンドウ) タイムアウト")
     finally:
         try:
@@ -1552,8 +2759,23 @@ def _generate_with_single_engine(engine, prompt_text, ai_cfg, playwright_obj=Non
     raise RuntimeError(f"{engine}: API未設定かつAI専用ウィンドウ連携=0")
 
 
-def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, playwright_obj=None, base_dir=BASE_DIR, log_func=print):
-    prompt_text = _build_ai_generation_prompt(account_name, ai_cfg, prompt_row=prompt_row)
+def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, playwright_obj=None, base_dir=BASE_DIR, log_func=print, theme_step_out=None, commit_theme=False):
+    local_theme_step = {}
+    prompt_text = _build_ai_generation_prompt(
+        account_name,
+        ai_cfg,
+        prompt_row=prompt_row,
+        base_dir=base_dir,
+        theme_step_out=local_theme_step,
+    )
+    if local_theme_step:
+        if isinstance(theme_step_out, dict):
+            theme_step_out.clear()
+            theme_step_out.update(local_theme_step)
+        if log_func:
+            t_pos = f"{local_theme_step['theme_idx'] + 1}/{local_theme_step['total_themes']}"
+            s_pos = f"・項目 {local_theme_step['sub_idx'] + 1}/{local_theme_step['total_items']}" if local_theme_step.get("total_items") else ""
+            log_func(f"[INFO] 🎯 [{account_name}] 自動テーマ抽出 (テーマ {t_pos}{s_pos}): {local_theme_step['step_label']}")
     primaries = _parse_engine_list(ai_cfg.get("engine", "duckai"), default_fallback="duckai")
     raw_fallback = str(ai_cfg.get("fallback_candidates") or "").strip()
     chain = _resolve_ai_engine_chain(ai_cfg.get("engine", "duckai"), raw_fallback)
@@ -1561,11 +2783,12 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, playwright_obj=
     cred_map = _resolve_engine_credentials_for_chain(ai_cfg.get("api_key_or_url", ""), primaries, chain)
 
     if not raw_fallback:
-        login_free_webs = {"duckai", "talkai", "deepai", "venice"}
+        login_free_webs = {"duckai", "talkai", "deepai", "venice", "copilot"}
+        runtime_ready = _detect_ready_runtime_engines()
         filtered_chain = []
         for e in chain:
             has_cred = any(str(c or "").strip() for c in (cred_map.get(e) or []))
-            if e in primaries or e in login_free_webs or has_cred:
+            if e in primaries or e in login_free_webs or e in runtime_ready or has_cred:
                 filtered_chain.append(e)
         chain = filtered_chain or primaries
 
@@ -1585,8 +2808,12 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, playwright_obj=
                     if eng_mode == "openai" and not parsed_key and not is_custom_url:
                         continue
                     raw_out = _generate_with_single_engine(eng, prompt_text, local_cfg, playwright_obj=playwright_obj, base_dir=base_dir, log_func=log_func)
+                    if _is_ai_refusal_response(raw_out):
+                        raise RuntimeError(f"{eng} が内容制限により生成を拒否したためスキップします")
                     cleaned = _clean_ai_generated_post_text(raw_out, prompt_text=prompt_text)
                     if cleaned:
+                        if commit_theme and local_theme_step:
+                            _commit_ai_theme_step(local_theme_step)
                         if eng_idx > 0 and log_func:
                             log_func(f"[INFO] [{account_name}] 🔄 自動切替エンジン ({eng}) で投稿文を生成しました")
                         return cleaned, eng, None
@@ -1596,6 +2823,8 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, playwright_obj=
                     if log_func:
                         next_hint = f" ➔ 次({chain[eng_idx + 1]})へ自動切替" if eng_idx + 1 < len(chain) else ""
                         log_func(f"[WARN] [{account_name}] AI生成試行 ({eng}) 失敗: {e_eng}{next_hint}")
+    if log_func:
+        log_func(f"[WARN] [{account_name}] 💡 安定化ヒント: 無料Webサイト(Duck.ai/TalkAI/DeepAI/Venice等)が制限・認証で不安定な場合は、Excel「AIポスト」でAIエンジンに groq または gemini と無料APIキーを設定するか、AI専用WindowでGemini/ChatGPTに一度ログインしておくと安定動作します。")
     return "", chain[0] if chain else "duckai", " / ".join(errors[:4])
 
 
@@ -1616,6 +2845,7 @@ def read_ai_post_config_from_xlsx(filepath):
         "fallback_candidates": "",
         "ai_window_sync": True,
         "api_key_or_url": "",
+        "topic": "",
         "prompt_sections": dict(default_sections),
         "rows": [],
     }
@@ -1665,6 +2895,8 @@ def read_ai_post_config_from_xlsx(filepath):
                     cfg["ai_window_sync"] = val.lower() not in ["0", "off", "false", "無効", "なし"]
                 elif "API" in lbl.upper() or "URL" in lbl.upper() or "キー" in lbl:
                     cfg["api_key_or_url"] = val
+                elif "コミュニティ" in lbl or "トピック" in lbl:
+                    cfg["topic"] = val
 
         if len(all_rows) >= 2:
             _apply_pair(all_rows[0], all_rows[1])
@@ -1674,23 +2906,42 @@ def read_ai_post_config_from_xlsx(filepath):
 
         label_to_key = {s_lbl: s_key for s_key, s_lbl, _d in AI_PROMPT_SECTION_META}
         label_to_key.update({
-            "自店の強み・アピールポイント(USP)": "usp",
+            "導入文（固定プロンプト）": "intro",
+            "固定プロンプト（冒頭指示）": "intro",
+            "固定プロンプト(冒頭指示)": "intro",
+            "固定プロンプト（冒頭）": "intro",
+            "固定プロンプト": "intro",
+            "冒頭指示": "intro",
+            "役割": "role",
+            "投稿の目的": "purpose",
+            "アカウント知識ＤＢ": "knowledge_db",
+            "自店の強み・アピールポイント（USP）": "knowledge_db",
+            "自店の強み・アピールポイント(USP)": "knowledge_db",
             "投稿テーマ(切り口)": "theme",
             "具体的なCTA(行動喚起)": "cta",
-            "投稿の目的": "cta",
+            "今回のポスト条件": "post_conditions",
+            "依頼内容": "post_conditions",
+            "プロンプト": "creation_instruction",
+            "作成方針(自動選定)": "selection_policy",
+            "作成方針": "selection_policy",
         })
-        for r_cand in all_rows[4:25]:
+        for r_cand in all_rows[4:35]:
             if not r_cand:
                 continue
             r_join = " ".join(str(c or "") for c in r_cand)
-            if "生成されたポスト" in r_join or "AI指示プロンプト・テーマ" in r_join:
-                break
-            s_key = label_to_key.get(str(r_cand[0] or "").strip())
+            if "生成されたポスト" in r_join or "AI指示プロンプト・テーマ" in r_join or "プロンプト項目" in r_join:
+                continue
+            raw_lbl = str(r_cand[0] or "").strip()
+            if ("コミュニティ" in raw_lbl or "トピック" in raw_lbl) and not any(ex in raw_lbl for ex in ["案内", "ガイド"]):
+                cfg["topic"] = "" if len(r_cand) < 2 or r_cand[1] is None else str(r_cand[1]).strip()
+                continue
+            stripped_lbl = re.sub(r'^\d{1,2}[\s　.．:：\-]+', '', raw_lbl).strip()
+            s_key = label_to_key.get(raw_lbl) or label_to_key.get(stripped_lbl)
             if s_key:
                 cfg["prompt_sections"][s_key] = "" if len(r_cand) < 2 or r_cand[1] is None else str(r_cand[1]).strip()
 
         tbl_hdr_idx = next(
-            (r_i for r_i, r in enumerate(all_rows[:30], start=1) if r and ("生成されたポスト" in " ".join(str(c or "") for c in r) or "AI指示プロンプト・テーマ" in " ".join(str(c or "") for c in r))),
+            (r_i for r_i, r in enumerate(all_rows[:35], start=1) if r and ("生成されたポスト" in " ".join(str(c or "") for c in r) or "AI指示プロンプト・テーマ" in " ".join(str(c or "") for c in r))),
             None,
         )
         if tbl_hdr_idx and tbl_hdr_idx < len(all_rows):
@@ -1702,6 +2953,15 @@ def read_ai_post_config_from_xlsx(filepath):
             col_gn = next((i for i, h in enumerate(th) if "生成された" in h), 1)
             col_st = next((i for i, h in enumerate(th) if "ステータス" in h), 3)
             for r_num, row in enumerate(all_rows[tbl_hdr_idx:], start=tbl_hdr_idx + 1):
+                if not row:
+                    continue
+                raw_col0 = str(row[0] or "").strip()
+                stripped_col0 = re.sub(r'^\d{1,2}[\s　.．:：\-]+', '', raw_col0).strip()
+                if label_to_key.get(raw_col0) or label_to_key.get(stripped_col0):
+                    continue
+                r_hdr_chk = " ".join(str(c or "") for c in row)
+                if "生成されたポスト" in r_hdr_chk or "AI指示プロンプト・テーマ" in r_hdr_chk or raw_col0.upper() == "ID":
+                    continue
                 pr_v = str(row[col_pr] or "").strip() if row and col_pr != -1 and col_pr < len(row) else ""
                 gn_v = str(row[col_gn] or "").strip() if row and col_gn != -1 and col_gn < len(row) else ""
                 if not pr_v and not gn_v:
@@ -1721,19 +2981,22 @@ def read_ai_post_config_from_xlsx(filepath):
     return cfg
 
 
-def record_ai_post_result_in_xlsx(filepath, row_idx=None, prompt_text="", topic="", delete_after="", generated_text="", engine_used="", status="投稿完了", finish_time=None, error_msg=""):
+def record_ai_post_result_in_xlsx(filepath, row_idx=None, prompt_text="", topic="", delete_after="", generated_text="", engine_used="", status="投稿完了", finish_time=None, error_msg="", theme_note=""):
     if not filepath or not os.path.exists(filepath):
         return None
     try:
         wb = openpyxl.load_workbook(filepath)
-        ws = next((wb[s] for s in wb.sheetnames if _is_ai_post_sheet_name(s)), wb.create_sheet("AIポスト"))
+        ws = next((wb[s] for s in wb.sheetnames if _is_ai_post_sheet_name(s)), None)
+        if ws is None:
+            ws = wb.create_sheet("AIポスト")
         r3_txt = " ".join(str(ws.cell(row=3, column=c).value or "") for c in range(1, 6))
         r7_txt = " ".join(str(ws.cell(row=7, column=c).value or "") for c in range(1, 6))
-        is_new = ("AIエンジン" in r3_txt) or ("プロンプト項目" in r7_txt)
+        r8_txt = " ".join(str(ws.cell(row=8, column=c).value or "") for c in range(1, 6))
+        is_new = ("AIエンジン" in r3_txt) or ("プロンプト項目" in r7_txt) or ("プロンプト項目" in r8_txt)
         if is_new:
             hdr_r = next(
-                (r for r in range(15, min(28, (ws.max_row or 25) + 1)) if "生成されたポスト" in " ".join(str(ws.cell(row=r, column=c).value or "") for c in range(1, 6))),
-                19,
+                (r for r in range(12, min(35, (ws.max_row or 30) + 1)) if "生成されたポスト" in " ".join(str(ws.cell(row=r, column=c).value or "") for c in range(1, 6))),
+                AI_HISTORY_HEADER_ROW_DEFAULT,
             )
             last_used = hdr_r
             max_id = 0
@@ -1750,7 +3013,7 @@ def record_ai_post_result_in_xlsx(filepath, row_idx=None, prompt_text="", topic=
             ws.cell(row=target_row, column=2, value=generated_text or prompt_text)
             ws.cell(row=target_row, column=3, value=engine_used)
             ws.cell(row=target_row, column=4, value=status)
-            meta_s = " / ".join(x for x in [finish_time or "", (f"削除:{delete_after}" if delete_after else ""), (error_msg or "")] if x)
+            meta_s = " / ".join(x for x in [finish_time or "", (f"トピック:{topic}" if topic else ""), (f"テーマ:{theme_note}" if theme_note else ""), (f"削除:{delete_after}" if delete_after else ""), (error_msg or "")] if x)
             ws.cell(row=target_row, column=5, value=meta_s)
         else:
             target_row = row_idx
@@ -2080,7 +3343,7 @@ def read_account_settings_from_post_file(filepath):
                             c_s = str(cell).strip()
                             if hasattr(cell, "strftime"):
                                 times.append(cell.strftime("%H:%M"))
-                            elif re.match(r'^d{1,2}:d{2}', c_s):
+                            elif re.match(r'^\d{1,2}:\d{2}', c_s):
                                 times.append(c_s)
                             elif c_s.isdigit() and len(c_s) <= 2:
                                 times.append(f"{c_s}:00")
@@ -2109,14 +3372,44 @@ def read_account_settings_from_post_file(filepath):
                         sub_row = all_rows[r_idx + offset]
                         if not sub_row:
                             continue
+                        sub_str = " ".join([str(c).strip() for c in sub_row if c is not None])
+                        if any(h in sub_str for h in ["コミュニティ", "トピック", "モード", "間隔", "ツイート", "ポスト", "実行時間"]):
+                            break
                         for cell in sub_row:
                             if cell is not None:
                                 c_s = str(cell).strip()
                                 if c_s and not c_s.startswith("(") and not c_s.startswith("（") and not c_s.startswith("※"):
-                                    settings["profile_dir"] = c_s
-                                    break
+                                    if not any(h in c_s for h in ["コミュニティ", "トピック", "モード", "間隔", "ツイート", "ポスト", "実行時間"]):
+                                        settings["profile_dir"] = c_s
+                                        break
                         if "profile_dir" in settings:
                             break
+
+                # 5. コミュニティまたはトピック (デフォルト設定)
+                if any(k in row_str for k in ["コミュニティまたはトピック", "コミュニティ", "トピック", "トピックタグ"]):
+                    for cell in row[1:]:
+                        if cell is not None:
+                            c_val = str(cell).strip()
+                            if c_val and not c_val.startswith("(") and not c_val.startswith("（") and not c_val.startswith("※") and c_val.lower() not in ["none", "nan"]:
+                                if not re.match(r'^\+?\d+(\.0+)?$', c_val):
+                                    settings["topic"] = c_val
+                                    break
+                    if "topic" not in settings:
+                        for offset in range(1, 4):
+                            if r_idx + offset >= len(all_rows):
+                                break
+                            sub_row = all_rows[r_idx + offset]
+                            if not sub_row:
+                                continue
+                            for cell in sub_row:
+                                if cell is not None and str(cell).strip():
+                                    c_val = str(cell).strip()
+                                    if c_val and not c_val.startswith("(") and not c_val.startswith("（") and not c_val.startswith("※") and c_val.lower() not in ["none", "nan"]:
+                                        if not re.match(r'^\+?\d+(\.0+)?$', c_val):
+                                            settings["topic"] = c_val
+                                            break
+                            if "topic" in settings:
+                                break
         wb.close()
     except Exception as e:
         print(f"[WARN] 設定読み込みエラー: {e}")
@@ -2794,29 +4087,42 @@ def update_account_sessionid(filepath, account_name, new_sessionid):
         if not filepath or not os.path.exists(filepath):
             return False
         wb = openpyxl.load_workbook(filepath)
-        ws = wb.active
+        ws = None
+        for s in wb.sheetnames:
+            if "アカウント" in s:
+                ws = wb[s]
+                break
+        if not ws:
+            ws = wb.active
         id_col = None
         token_col = None
+        header_row_idx = 1
         for r_num, row_cells in enumerate(ws.iter_rows(max_row=5), start=1):
             vals = [str(cell.value).strip() if cell.value is not None else "" for cell in row_cells]
             for idx, v in enumerate(vals, start=1):
                 if v in ["アカウントID", "アカウント名", "アカウント", "ID"]:
                     id_col = idx
-                elif v in ["auth_token", "Authトークン_sessionid", "sessionid", "Authトークン"]:
+                elif v in ["auth_token", "Authトークン_sessionid", "sessionid", "Authトークン", "セッションID", "セッションid"]:
                     token_col = idx
             if id_col and token_col:
+                header_row_idx = r_num
                 break
         if not token_col:
             wb.close()
             return False
         target_row = None
-        for r_num in range(2, ws.max_row + 1):
+        norm_acc = str(account_name or "").strip().lstrip("@").lower()
+        data_rows = []
+        for r_num in range(header_row_idx + 1, ws.max_row + 1):
             cell_val = ws.cell(row=r_num, column=id_col if id_col else 1).value
-            if cell_val and str(cell_val).strip() == account_name:
+            c_str = str(cell_val or "").strip()
+            if c_str:
+                data_rows.append(r_num)
+            if c_str and c_str.lstrip("@").lower() == norm_acc:
                 target_row = r_num
                 break
-        if not target_row and ws.max_row >= 2:
-            target_row = 2
+        if not target_row and ws.max_row == header_row_idx + 1 and (not norm_acc or len(data_rows) == 0):
+            target_row = header_row_idx + 1
         if target_row:
             ws.cell(row=target_row, column=token_col, value=new_sessionid)
             wb.save(filepath)
@@ -2873,6 +4179,88 @@ def parse_playwright_proxy(raw_proxy):
         return cfg
     except Exception:
         return None
+
+def _extract_preferred_sessionid(cookies):
+    best_by_dom = {}
+    fallback = ""
+    for c in (cookies or []):
+        if not isinstance(c, dict) or c.get("name") != "sessionid":
+            continue
+        val = str(c.get("value") or "").strip()
+        if len(val) <= 15:
+            continue
+        dom = str(c.get("domain") or "").strip().lower()
+        if dom in (".threads.com", ".threads.net", ".instagram.com"):
+            best_by_dom[dom] = val
+        elif not fallback:
+            fallback = val
+    for pref_dom in (".threads.com", ".threads.net", ".instagram.com"):
+        if pref_dom in best_by_dom:
+            return best_by_dom[pref_dom]
+    return fallback
+
+def _prune_duplicate_auth_host_cookies(context, log_func=None):
+    if not context:
+        return False
+    try:
+        all_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+    except Exception:
+        return False
+    canonical_domains = {".threads.net", ".threads.com", ".instagram.com"}
+    has_canonical_sess = any(
+        isinstance(c, dict)
+        and c.get("name") == "sessionid"
+        and str(c.get("domain") or "").strip().lower() in canonical_domains
+        and len(str(c.get("value") or "").strip()) > 15
+        for c in all_cks
+    )
+    if not has_canonical_sess:
+        return False
+    redundant_domains = set()
+    redundant_count = 0
+    for c in all_cks:
+        if not isinstance(c, dict):
+            continue
+        nm = str(c.get("name") or "")
+        dom = str(c.get("domain") or "").strip().lower()
+        if nm in ("sessionid", "ds_user_id") and dom not in canonical_domains:
+            if any(dom == h or dom.endswith("." + h) for h in ("threads.net", "threads.com", "instagram.com")):
+                redundant_domains.add(str(c.get("domain") or ""))
+                redundant_count += 1
+    if not redundant_domains:
+        return False
+    saved_non_auth = []
+    now_ts = time.time()
+    for c in all_cks:
+        if str(c.get("domain") or "") in redundant_domains and c.get("name") not in ("sessionid", "ds_user_id"):
+            exp = c.get("expires")
+            if isinstance(exp, (int, float)) and exp != -1 and exp < now_ts:
+                continue
+            c_clean = {k: c[k] for k in ["name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"] if k in c and c[k] is not None}
+            if "sameSite" in c_clean:
+                sv = str(c_clean["sameSite"]).capitalize()
+                c_clean["sameSite"] = sv if sv in ["Strict", "Lax", "None"] else "Lax"
+            if c_clean.get("name") and c_clean.get("domain"):
+                saved_non_auth.append(c_clean)
+    cleared_ok = False
+    for r_dom in redundant_domains:
+        try:
+            context.clear_cookies(domain=r_dom)
+            cleared_ok = True
+        except Exception:
+            pass
+    if saved_non_auth and cleared_ok:
+        try:
+            context.add_cookies(saved_non_auth)
+        except Exception:
+            for sc in saved_non_auth:
+                try:
+                    context.add_cookies([sc])
+                except Exception:
+                    pass
+    if cleared_ok and log_func:
+        log_func(f"[INFO] 🛡️ 強制ログアウト防止: 重複サブドメイン認証Cookie ({redundant_count}件) を整理し正規ドメインへ統一しました。")
+    return cleared_ok
 
 def clear_auth_cookies_preserve_device(context, domains=None, log_func=None):
     target_names = {"sessionid", "ds_user_id", "rur", "csrftoken"}
@@ -3007,25 +4395,39 @@ def restore_portable_session_if_needed(context, profile_dir, account_name, log_f
         with open(portable_file, "r", encoding="utf-8") as f:
             data = json.load(f)
         cookies_to_add = data.get("cookies", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-        cur_cookies = context.cookies(["https://www.threads.net", "https://www.threads.com", "https://www.instagram.com"])
+        cur_cookies = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
         cur_names = {c.get("name") for c in cur_cookies if c.get("value")}
-        has_session = "sessionid" in cur_names
+        has_session = any(c.get("name") == "sessionid" and len(str(c.get("value") or "").strip()) > 15 for c in cur_cookies)
         missing_device_cookies = any(dn not in cur_names for dn in ("datr", "mid", "ig_did"))
+        canonical_auth_domains = {".threads.net", ".threads.com", ".instagram.com"}
         if cookies_to_add and (force_rebind or not has_session or missing_device_cookies):
-            valid_cks = [c for c in cookies_to_add if isinstance(c, dict) and c.get("name") and c.get("value")]
-            for c_item in valid_cks:
-                if "sameSite" in c_item and c_item["sameSite"] not in ["Strict", "Lax", "None"]:
-                    c_item["sameSite"] = "Lax"
-            try:
-                context.add_cookies(valid_cks)
-            except Exception:
-                for c_item in valid_cks:
-                    try:
-                        context.add_cookies([c_item])
-                    except Exception:
-                        pass
-            if log_func:
-                log_func(f"[INFO] ♻️ [{account_name}] portable_session.json から全 {len(valid_cks)} 件の正規Cookieを復元・再バインドしました。")
+            skip_live_auth = has_session and not force_rebind
+            valid_cks = []
+            for c in cookies_to_add:
+                if not isinstance(c, dict) or not c.get("name") or not c.get("value"):
+                    continue
+                cname = c.get("name")
+                cdom = str(c.get("domain") or "").strip().lower()
+                if skip_live_auth and cname in ("sessionid", "ds_user_id", "rur"):
+                    continue
+                if cname in ("sessionid", "ds_user_id") and cdom not in canonical_auth_domains:
+                    continue
+                c_copy = dict(c)
+                if "sameSite" in c_copy and c_copy["sameSite"] not in ["Strict", "Lax", "None"]:
+                    c_copy["sameSite"] = "Lax"
+                valid_cks.append(c_copy)
+            if valid_cks:
+                try:
+                    context.add_cookies(valid_cks)
+                except Exception:
+                    for c_item in valid_cks:
+                        try:
+                            context.add_cookies([c_item])
+                        except Exception:
+                            pass
+                if log_func:
+                    log_func(f"[INFO] ♻️ [{account_name}] portable_session.json から全 {len(valid_cks)} 件の正規Cookieを復元・再バインドしました。")
+        _prune_duplicate_auth_host_cookies(context, log_func=log_func)
         if force_rebind and os.path.exists(rebind_marker):
             try:
                 os.remove(rebind_marker)
@@ -3047,7 +4449,8 @@ def save_portable_session_file(context, profile_dir, account_name="", log_func=p
                         return False
             except Exception:
                 pass
-        all_cks = context.cookies(["https://www.threads.net", "https://www.threads.com", "https://www.instagram.com"])
+        _prune_duplicate_auth_host_cookies(context, log_func=None)
+        all_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
         has_sess = any(c.get("name") == "sessionid" and len(str(c.get("value") or "")) > 15 for c in all_cks)
         if not has_sess:
             return False
@@ -3142,9 +4545,25 @@ def inject_session_cookies(context, raw_token, account_name, log_func=print):
     token = token.strip("\"\x27 ;\t\r\n")
     if not token:
         return False
+    canonical_domains = [".threads.net", ".threads.com", ".instagram.com"]
     try:
-        cur_cks = context.cookies(["https://www.threads.net", "https://www.threads.com", "https://www.instagram.com"])
-        if any(c.get("name") == "sessionid" and str(c.get("value") or "").strip() == token for c in cur_cks):
+        cur_cks = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+        live_canon = _extract_preferred_sessionid(cur_cks)
+        if live_canon and len(live_canon) > 15:
+            present_canon = {
+                str(c.get("domain") or "").strip().lower()
+                for c in cur_cks
+                if c.get("name") == "sessionid" and len(str(c.get("value") or "").strip()) > 15
+            }
+            missing_canon = [d for d in canonical_domains if d not in present_canon]
+            if missing_canon:
+                cookie_expires = int(time.time()) + 31536000
+                fill_cks = [{"name": "sessionid", "value": live_canon, "domain": d, "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "expires": cookie_expires} for d in missing_canon]
+                try:
+                    context.add_cookies(fill_cks)
+                except Exception:
+                    pass
+            _prune_duplicate_auth_host_cookies(context, log_func=log_func)
             return True
     except Exception:
         pass
@@ -3154,12 +4573,16 @@ def inject_session_cookies(context, raw_token, account_name, log_func=print):
         potential_id = decoded_token.split(":")[0].strip()
         if potential_id.isdigit():
             ds_user_id = potential_id
+    elif "%3A" in token.upper():
+        potential_id = token.upper().split("%3A")[0].strip()
+        if potential_id.isdigit():
+            ds_user_id = potential_id
     cookie_expires = int(time.time()) + 31536000
     cookies_by_domain = []
-    for domain in [".threads.net", "www.threads.net", ".threads.com", "www.threads.com", ".instagram.com", "www.instagram.com"]:
+    for domain in canonical_domains:
         cookies_by_domain.append({
             "name": "sessionid",
-            "value": token,
+            "value": decoded_token,
             "domain": domain,
             "path": "/",
             "httpOnly": True,
@@ -3173,6 +4596,7 @@ def inject_session_cookies(context, raw_token, account_name, log_func=print):
                 "value": str(ds_user_id),
                 "domain": domain,
                 "path": "/",
+                "httpOnly": False,
                 "secure": True,
                 "sameSite": "Lax",
                 "expires": cookie_expires,
@@ -3181,7 +4605,8 @@ def inject_session_cookies(context, raw_token, account_name, log_func=print):
         context.add_cookies(cookies_by_domain)
     except Exception:
         pass
-    log_func(f"[SUCCESS] [{account_name}] エクセルの sessionid (端末保護Cookieは変更せず保持) を注入しました。")
+    _prune_duplicate_auth_host_cookies(context, log_func=log_func)
+    log_func(f"[SUCCESS] [{account_name}] エクセルの sessionid を親ドメインへ安全に注入しました（正規デバイスCookie保護・重複回避）。")
     return True
 
 def detect_threads_logged_in(page):
@@ -3242,12 +4667,9 @@ def detect_threads_logged_in(page):
 
 def save_context_cookies_to_excel(context, filepath, account_name, log_func=print):
     try:
-        cookies = context.cookies(["https://www.threads.net", "https://www.instagram.com"])
-        new_sessionid = ""
-        for c in cookies:
-            if c.get("name") == "sessionid" and c.get("value"):
-                new_sessionid = c.get("value")
-                break
+        _prune_duplicate_auth_host_cookies(context, log_func=None)
+        cookies = context.cookies(["https://www.threads.com", "https://www.threads.net", "https://www.instagram.com"])
+        new_sessionid = _extract_preferred_sessionid(cookies)
         if new_sessionid:
             ok = update_account_sessionid(filepath, account_name, new_sessionid)
             if ok:
@@ -3586,9 +5008,12 @@ def execute_id_pw_login(page, context, account_name, password, log_func=print):
             time.sleep(1.0)
 
         final_u = (page.url or "").lower()
-        if "threads.net" in final_u and not any(k in final_u for k in ["/login", "recaptcha", "auth_platform", "challenge"]):
+        if ("threads.net" in final_u or "threads.com" in final_u) and not any(k in final_u for k in ["/login", "recaptcha", "auth_platform", "challenge"]):
             log_func(f"[SUCCESS] 🎉 [{account_name}] Threadsホーム画面への到達を確認し、認証成功と判定しました！")
-            p_dir = os.path.join(BASE_DIR, f"chrome_profiles/{account_name}")
+            _pf_ok = sanitize_account_folder_name(account_name)
+            if _pf_ok == AI_WINDOW_PROFILE_NAME:
+                _pf_ok = f"account_{_pf_ok}"
+            p_dir = os.path.join(BASE_DIR, f"chrome_profiles/{_pf_ok}")
             save_portable_session_file(context, p_dir, account_name, log_func)
             return True
 
@@ -3597,6 +5022,13 @@ def execute_id_pw_login(page, context, account_name, password, log_func=print):
     except Exception as e:
         log_func(f"[ERROR] [{account_name}] ID/PW自動ログイン例外: {e}")
         return False
+
+
+def _cli_profile_dir_for(account_name):
+    pf = sanitize_account_folder_name(account_name) or str(account_name or "").lstrip("@").strip()
+    if pf == AI_WINDOW_PROFILE_NAME:
+        pf = f"account_{pf}"
+    return os.path.join(BASE_DIR, f"chrome_profiles/{pf}")
 
 
 def ensure_authenticated_session(page, context, account, filepath, log_func=print, wait_timeout_sec=30, acc_state=None):
@@ -3610,7 +5042,7 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
             recs = read_excel_records(filepath)
             for r in recs:
                 rid = str(r.get("アカウントID") or r.get("アカウント名") or "").strip().lstrip("@")
-                if rid == account_name or not account_name:
+                if rid.lower() == account_name.lower() or not account_name:
                     pw_cand = str(r.get("パスワード") or r.get("password") or r.get("PW") or r.get("Pass") or r.get("暗証番号") or "").strip()
                     if pw_cand:
                         password = pw_cand
@@ -3633,7 +5065,7 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
                 if len(r) >= 2 and r[1] is not None and str(r[1]).strip():
                     c0 = str(r[0] or "").strip().lstrip("@")
                     c1 = str(r[1] or "").strip()
-                    if not account_name or c0 == account_name:
+                    if not account_name or c0.lower() == account_name.lower():
                         password = c1
                         break
             wb_tmp.close()
@@ -3650,8 +5082,9 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
     is_ok, reason = detect_threads_logged_in(page)
     if is_ok:
         log_func(f"[SUCCESS] [{account_name}] Chromeプロファイルのセッションで自動ログイン確認完了！（{reason}）")
-        p_dir = os.path.join(BASE_DIR, f"chrome_profiles/{account_name}")
+        p_dir = _cli_profile_dir_for(account_name)
         save_portable_session_file(context, p_dir, account_name, log_func)
+        save_context_cookies_to_excel(context, filepath, account_name, log_func=log_func)
         if acc_state:
             acc_state["login_cooldown_until"] = 0
             acc_state["login_cooldown_started"] = False
@@ -3685,8 +5118,9 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
     is_ok, reason = detect_threads_logged_in(page)
     if is_ok:
         log_func(f"[SUCCESS] 🎉 [{account_name}] ワンクリック連携により自動ログイン復帰しました！（{reason}）")
-        p_dir = os.path.join(BASE_DIR, f"chrome_profiles/{account_name}")
+        p_dir = _cli_profile_dir_for(account_name)
         save_portable_session_file(context, p_dir, account_name, log_func)
+        save_context_cookies_to_excel(context, filepath, account_name, log_func=log_func)
         if acc_state:
             acc_state["login_cooldown_until"] = 0
             acc_state["login_cooldown_started"] = False
@@ -3712,7 +5146,7 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
 
         ok = execute_id_pw_login(page, context, account_name, password, log_func=log_func)
         if ok:
-            p_dir = os.path.join(BASE_DIR, f"chrome_profiles/{account_name}")
+            p_dir = _cli_profile_dir_for(account_name)
             save_portable_session_file(context, p_dir, account_name, log_func)
             if acc_state is not None:
                 acc_state["login_cooldown_until"] = 0
@@ -3731,6 +5165,489 @@ def ensure_authenticated_session(page, context, account, filepath, log_func=prin
         log_func(f"[WARN] [{account_name}] セッションIDが未設定または無効で、パスワードも「アカウント情報.xlsx」に未記入のため、ログインを実行できません。Excelの「パスワード」列にご記入ください。")
         return False
 
+def parse_topic_candidates(raw_val):
+    if not raw_val:
+        return []
+    tokens = re.split(r'[,，、/|\n]+', str(raw_val))
+    cleaned = []
+    for tok in tokens:
+        clean = tok.strip().lstrip('#').strip()
+        if clean and clean.lower() not in ["none", "nan"]:
+            if not re.match(r'^\+?\d+(\.0+)?$', clean):
+                if clean not in cleaned:
+                    cleaned.append(clean)
+    return cleaned
+
+
+def _get_topic_rotation_state_path(account_name, base_dir=None):
+    clean_acc = sanitize_account_folder_name(account_name) or "default"
+    root_dir = base_dir or BASE_DIR
+    log_dir = os.path.join(root_dir, "log")
+    os.makedirs(log_dir, exist_ok=True)
+    return os.path.join(log_dir, f"{clean_acc}_topic_rotation_state.json")
+
+
+def _select_topic_step(raw_topic_source, account_name, scope="reg", base_dir=None, enable_ab_test=True, post_counter=None, log_func=None):
+    candidates = parse_topic_candidates(raw_topic_source)
+    if not candidates:
+        return "", None
+    if len(candidates) == 1 or not enable_ab_test:
+        return candidates[0], None
+
+    state_path = _get_topic_rotation_state_path(account_name, base_dir=base_dir)
+    scope_key = str(scope or "reg")
+    list_key = "|".join(candidates)
+
+    state = {}
+    if os.path.exists(state_path):
+        try:
+            with open(state_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                state = loaded
+        except Exception:
+            state = {}
+
+    scopes = state.get("scopes") if isinstance(state.get("scopes"), dict) else {}
+    scope_map = scopes.get(scope_key) if isinstance(scopes.get(scope_key), dict) else {}
+    entry = scope_map.get(list_key) if isinstance(scope_map.get(list_key), dict) else {}
+
+    if "next_idx" in entry:
+        try:
+            selected_idx = int(entry.get("next_idx") or 0) % len(candidates)
+        except Exception:
+            selected_idx = 0
+    elif post_counter is not None:
+        try:
+            selected_idx = int(post_counter) % len(candidates)
+        except Exception:
+            selected_idx = 0
+    else:
+        selected_idx = 0
+
+    selected = candidates[selected_idx]
+    next_idx = (selected_idx + 1) % len(candidates)
+    next_topic = candidates[next_idx]
+
+    if log_func:
+        cand_str = ", ".join(candidates)
+        log_func(
+            f"[{account_name}] 🎯 【トピック順番ローテーション】候補 [{cand_str}] から今回「{selected}」({selected_idx + 1}/{len(candidates)}) を順番選択（次回:「{next_topic}」）"
+        )
+
+    step_info = {
+        "state_path": state_path,
+        "scope": scope_key,
+        "list_key": list_key,
+        "selected_idx": selected_idx,
+        "next_idx": next_idx,
+        "selected_topic": selected,
+        "next_topic": next_topic,
+        "total": len(candidates),
+    }
+    return selected, step_info
+
+
+def _commit_topic_step(step_info):
+    if not isinstance(step_info, dict) or not step_info.get("state_path"):
+        return False
+    sp = step_info["state_path"]
+    try:
+        os.makedirs(os.path.dirname(sp), exist_ok=True)
+        state = {}
+        if os.path.exists(sp):
+            try:
+                with open(sp, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    state = loaded
+            except Exception:
+                state = {}
+        scopes = state.get("scopes") if isinstance(state.get("scopes"), dict) else {}
+        scope_key = str(step_info.get("scope") or "reg")
+        scope_map = scopes.get(scope_key) if isinstance(scopes.get(scope_key), dict) else {}
+        list_key = str(step_info.get("list_key") or "")
+        if list_key:
+            scope_map[list_key] = {
+                "next_idx": int(step_info.get("next_idx") or 0),
+                "last_topic": str(step_info.get("selected_topic") or ""),
+                "next_topic": str(step_info.get("next_topic") or ""),
+                "total": int(step_info.get("total") or 1),
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        scopes[scope_key] = scope_map
+        state["scopes"] = scopes
+        tmp_sp = sp + ".tmp"
+        with open(tmp_sp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_sp, sp)
+        return True
+    except Exception:
+        return False
+
+
+def select_topic_for_post(raw_topic_source, account_name, post_counter=0, enable_ab_test=True, log_func=None, scope=None, base_dir=None):
+    if scope is not None:
+        selected, _step = _select_topic_step(
+            raw_topic_source,
+            account_name,
+            scope=scope,
+            base_dir=base_dir,
+            enable_ab_test=enable_ab_test,
+            post_counter=post_counter,
+            log_func=log_func,
+        )
+        return selected
+    candidates = parse_topic_candidates(raw_topic_source)
+    if not candidates:
+        return ""
+    if len(candidates) == 1 or not enable_ab_test:
+        return candidates[0]
+    selected_idx = post_counter % len(candidates)
+    selected = candidates[selected_idx]
+    next_topic = candidates[(selected_idx + 1) % len(candidates)]
+    if log_func:
+        cand_str = ", ".join(candidates)
+        log_func(f"[{account_name}] 🎯 【トピック順番ローテーション】候補 [{cand_str}] から今回「{selected}」({selected_idx + 1}/{len(candidates)}) を順番選択（次回:「{next_topic}」）")
+    return selected
+
+
+def set_topic_in_threads_composer(page, dialog, topic_name, body_textbox=None, log_func=None):
+    """Threads新規投稿モーダル内でアカウント名右側の『コミュニティまたはトピック』を設定"""
+    if not topic_name or not str(topic_name).strip() or str(topic_name).strip().lower() in ["none", "nan"]:
+        return False
+    clean_topic = str(topic_name).strip().lstrip('#').strip()
+    if not clean_topic or re.match(r'^\+?\d+(\.0+)?$', clean_topic):
+        return False
+    if log_func:
+        log_func(f"[*] アカウント名右側の「コミュニティまたはトピック」に「{clean_topic}」を設定します...")
+
+    topic_set = False
+    try:
+        search_root = dialog if (dialog and dialog.is_visible()) else page
+    except Exception:
+        search_root = page
+
+    tb_top_y = None
+    try:
+        tb_ref = body_textbox if body_textbox else search_root.locator('div[role="textbox"], div[contenteditable="true"]').last
+        if tb_ref and tb_ref.is_visible():
+            tb_box = tb_ref.bounding_box()
+            if tb_box:
+                tb_top_y = tb_box['y']
+    except Exception:
+        tb_top_y = None
+
+    def _find_topic_option_point():
+        try:
+            return page.evaluate("""(topic) => {
+                const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+                const isEditable = (el) => {
+                    if (!el) return false;
+                    const tag = (el.tagName || '').toUpperCase();
+                    if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+                    if (el.isContentEditable) return true;
+                    if (el.querySelector && el.querySelector('input, textarea, [contenteditable="true"]')) return true;
+                    return false;
+                };
+                const nodes = Array.from(document.querySelectorAll(
+                    'div[role="listbox"] [role="option"], div[role="listbox"] [role="button"], ' +
+                    '[role="option"], [role="menuitem"], div[role="button"], button, a, div[tabindex="0"], li, span'
+                ));
+                const candidates = [];
+                for (const el of nodes) {
+                    if (isEditable(el)) continue;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width < 16 || rect.width > 480 || rect.height < 14 || rect.height > 100) continue;
+                    if (rect.top < 20 || rect.bottom > window.innerHeight - 10) continue;
+                    const rawText = (el.innerText || '');
+                    const txt = norm(rawText);
+                    if (!txt || txt.length > 120 || !txt.includes(topic)) continue;
+                    if (
+                        txt.includes('コミュニティまたはトピック') ||
+                        txt.includes('新しいスレッド') ||
+                        txt.includes('キャンセル') ||
+                        txt.includes('投稿オプション')
+                    ) continue;
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const topEl = document.elementFromPoint(cx, cy);
+                    if (!topEl || (!el.contains(topEl) && !topEl.contains(el))) continue;
+                    const lines = rawText.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
+                    const firstLine = lines[0] || '';
+                    let score = 0;
+                    if (firstLine === topic || firstLine === `「${topic}」` || firstLine === `#${topic}`) score += 120;
+                    else if (txt.includes('追加') || txt.includes('Add') || txt.includes('作成') || txt.includes('Create')) score += 85;
+                    else score += 35;
+                    const role = el.getAttribute('role') || '';
+                    const tag = (el.tagName || '').toUpperCase();
+                    if (['option', 'menuitem', 'button'].includes(role) || ['BUTTON', 'A', 'LI'].includes(tag) || el.getAttribute('tabindex') === '0') score += 45;
+                    const style = window.getComputedStyle(el);
+                    if (style && style.cursor === 'pointer') score += 25;
+                    if (rect.height >= 28 && rect.height <= 78) score += 15;
+                    if (!el.closest('[role="dialog"]')) score += 10;
+                    candidates.push({ score, area: rect.width * rect.height, cx, cy });
+                }
+                if (!candidates.length) return null;
+                candidates.sort((a, b) => (b.score - a.score) || (a.area - b.area));
+                return candidates[0];
+            }""", clean_topic)
+        except Exception:
+            return None
+
+    def _verify_topic_applied():
+        try:
+            return bool(page.evaluate("""({topic, maxY}) => {
+                const dlg = document.querySelector('div[role="dialog"], div[aria-modal="true"]') || document.body;
+                const nodes = Array.from(dlg.querySelectorAll('div[role="button"], button, span, a'));
+                for (const el of nodes) {
+                    const tag = (el.tagName || '').toUpperCase();
+                    if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) continue;
+                    if (el.querySelector && el.querySelector('input, textarea, [contenteditable="true"]')) continue;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width < 10 || rect.height < 10 || rect.height > 55) continue;
+                    if (maxY && rect.top >= maxY + 10) continue;
+                    const txt = (el.innerText || '').trim();
+                    if (txt && txt.length <= 60 && txt.includes(topic) && !txt.includes('最近の投稿')) return true;
+                }
+                return false;
+            }""", {"topic": clean_topic, "maxY": tb_top_y}))
+        except Exception:
+            return False
+
+    target_btn = None
+    priority_selectors = [
+        'span:text-is("コミュニティまたはトピック")',
+        'div[role="button"]:has-text("コミュニティまたはトピック")',
+        'div[role="button"]:has-text("トピック")',
+        'button:has-text("トピック")',
+        'span[role="button"]:has-text("トピック")',
+        'div[role="button"]:has-text("コミュニティ")',
+        'button:has-text("コミュニティ")',
+        'span[role="button"]:has-text("コミュニティ")',
+        '[aria-label*="トピック"]',
+        '[aria-label*="コミュニティ"]',
+        '[aria-label*="Topic"]',
+        '[aria-label*="Community"]',
+        'svg[aria-label*="トピック"]',
+        'svg[aria-label*="コミュニティ"]',
+        'svg[aria-label*="Topic"]',
+        '[aria-label*="タグ"]',
+        'div[role="button"]:has-text("Add a topic")',
+        'div[role="button"]:has-text("Add topic")',
+        'button:has-text("Add topic")',
+    ]
+    for sel in priority_selectors:
+        try:
+            for el in search_root.locator(sel).all():
+                if not el.is_visible():
+                    continue
+                box = el.bounding_box()
+                if tb_top_y is not None and box and box['y'] > tb_top_y + 15:
+                    continue
+                target_btn = el
+                break
+            if target_btn:
+                break
+        except Exception:
+            pass
+
+    if not target_btn:
+        try:
+            max_y = (tb_top_y + 15) if tb_top_y is not None else 9999
+            for el in search_root.locator('div[role="button"], button, span[role="button"]').all():
+                try:
+                    if el.is_visible():
+                        box = el.bounding_box()
+                        if box and box['y'] < max_y:
+                            txt = el.inner_text().strip()
+                            aria = el.get_attribute("aria-label") or ""
+                            combined = f"{txt} {aria}"
+                            if any(k in combined for k in ["キャンセル", "閉じる", "Close", "Cancel", "下書き"]):
+                                continue
+                            if any(k in combined for k in ["トピック", "コミュニティ", "Topic", "Community", "タグ", "tag"]):
+                                target_btn = el
+                                break
+                            elif ("+" in txt or "＋" in txt or "#" in txt) and box['width'] < 180 and box['height'] <= 52:
+                                target_btn = el
+                                break
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    if target_btn:
+        try:
+            target_btn.click()
+            time.sleep(0.45)
+        except Exception:
+            pass
+
+    inp_selectors = [
+        'input[placeholder*="トピック"]',
+        'input[placeholder*="Topic"]',
+        'input[placeholder*="コミュニティ"]',
+        'input[placeholder*="Community"]',
+        'input[placeholder*="タグ"]',
+        'input[placeholder*="検索"]',
+        'input[placeholder*="Search"]',
+        'input[aria-label*="トピック"]',
+        'input[aria-label*="Topic"]',
+        'input[aria-label*="コミュニティ"]',
+        'div[role="combobox"] input',
+        'div[role="dialog"] input[type="text"]',
+        'div[role="dialog"] input[type="search"]',
+        'div[role="dialog"] input',
+        'input[type="text"]',
+    ]
+
+    def _find_header_topic_editable():
+        for inp_sel in inp_selectors:
+            try:
+                for cand_inp in page.locator(inp_sel).all():
+                    if cand_inp.is_visible():
+                        itype = (cand_inp.get_attribute("type") or "text").lower()
+                        if itype not in ["file", "checkbox", "radio", "hidden", "submit", "button"]:
+                            return ("input", cand_inp)
+            except Exception:
+                pass
+        for ce_sel in [
+            'div[role="dialog"] [contenteditable="true"]',
+            'div[role="dialog"] [role="textbox"]',
+            'div[role="dialog"] [role="combobox"]',
+            '[contenteditable="true"]',
+            '[role="textbox"]',
+        ]:
+            try:
+                for cand_ce in search_root.locator(ce_sel).all():
+                    if not cand_ce.is_visible():
+                        continue
+                    box = cand_ce.bounding_box()
+                    if not box or box['height'] > 75 or box['width'] < 16:
+                        continue
+                    if tb_top_y is not None and box['y'] >= tb_top_y - 4:
+                        continue
+                    aria = (cand_ce.get_attribute("aria-label") or "") + " " + (cand_ce.get_attribute("placeholder") or "")
+                    txt_now = ""
+                    try:
+                        txt_now = cand_ce.inner_text().strip()
+                    except Exception:
+                        pass
+                    if "最近どう" in aria or "Start a thread" in aria or txt_now == "最近どう？":
+                        continue
+                    return ("ce", cand_ce)
+            except Exception:
+                pass
+        try:
+            active_info = page.evaluate("""(tbTopY) => {
+                const el = document.activeElement;
+                if (!el) return null;
+                const tag = (el.tagName || '').toUpperCase();
+                const role = (el.getAttribute('role') || '').toLowerCase();
+                const isEdit = (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable || role === 'textbox' || role === 'combobox');
+                if (!isEdit) return null;
+                const rect = el.getBoundingClientRect();
+                if (rect.width < 10 || rect.height < 8 || rect.height > 85) return null;
+                if (tbTopY !== null && tbTopY !== undefined && rect.top >= tbTopY - 4) return null;
+                return { tag };
+            }""", tb_top_y)
+            if active_info:
+                return ("active_input" if active_info.get("tag") in ["INPUT", "TEXTAREA"] else "active_ce", None)
+        except Exception:
+            pass
+        return (None, None)
+
+    edit_kind, topic_input = (None, None)
+    for _ in range(3):
+        edit_kind, topic_input = _find_header_topic_editable()
+        if edit_kind:
+            break
+        time.sleep(0.25)
+
+    if not edit_kind and target_btn:
+        try:
+            tbox = target_btn.bounding_box()
+            if tbox:
+                page.mouse.click(tbox['x'] + min(tbox['width'] * 0.5, 90), tbox['y'] + tbox['height'] * 0.5)
+                time.sleep(0.35)
+                edit_kind, topic_input = _find_header_topic_editable()
+        except Exception:
+            pass
+
+    if edit_kind:
+        try:
+            if topic_input is not None:
+                try:
+                    topic_input.click()
+                    time.sleep(0.12)
+                except Exception:
+                    pass
+            if edit_kind == "input" and topic_input is not None:
+                try:
+                    topic_input.fill("")
+                except Exception:
+                    pass
+                topic_input.fill(clean_topic)
+                try:
+                    topic_input.dispatch_event("input")
+                    topic_input.dispatch_event("change")
+                except Exception:
+                    pass
+                try:
+                    if clean_topic not in (topic_input.input_value() or ""):
+                        topic_input.click()
+                        page.keyboard.press("Control+A")
+                        page.keyboard.press("Backspace")
+                        page.keyboard.insert_text(clean_topic)
+                except Exception:
+                    pass
+            else:
+                try:
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                except Exception:
+                    pass
+                time.sleep(0.08)
+                page.keyboard.insert_text(clean_topic)
+            time.sleep(0.35)
+            best_opt = _find_topic_option_point()
+            if best_opt:
+                try:
+                    page.mouse.click(best_opt["cx"], best_opt["cy"])
+                    time.sleep(0.35)
+                except Exception:
+                    pass
+            elif edit_kind == "input" and topic_input is not None:
+                try:
+                    if topic_input.is_visible():
+                        topic_input.press("Enter")
+                        time.sleep(0.25)
+                except Exception:
+                    pass
+            topic_set = True
+            if log_func:
+                log_func(f"[SUCCESS] コミュニティ/トピック「{clean_topic}」を入力しました。")
+        except Exception as te:
+            if log_func:
+                log_func(f"[DEBUG] トピック入力例外: {te}")
+    else:
+        immediate_opt = _find_topic_option_point()
+        if immediate_opt:
+            try:
+                page.mouse.click(immediate_opt["cx"], immediate_opt["cy"])
+                time.sleep(0.45)
+                if _verify_topic_applied():
+                    topic_set = True
+                    if log_func:
+                        log_func(f"[SUCCESS] コミュニティ/トピック「{clean_topic}」を候補から適用しました。")
+            except Exception:
+                pass
+        if not topic_set and log_func:
+            log_func(f"[WARN] コミュニティ/トピック入力欄が開かなかったため「{clean_topic}」は未設定のまま本文入力へ進みます。")
+
+    return topic_set
+
+
 def main():
     if not os.path.exists(ACCOUNT_CONFIG_FILE):
         print(f"[ERROR] '{ACCOUNT_CONFIG_FILE}' が見つかりません。")
@@ -3743,351 +5660,448 @@ def main():
 
     print(f"[*] 有効なアカウント設定数: {len(accounts)}")
 
-    with sync_playwright() as p:
-        for acc in accounts:
-            name = str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip()
-            posts_file = os.path.join(BASE_DIR, f"{name}.xlsx")
-            if not os.path.exists(posts_file):
-                print(f"[{name}] '{posts_file}' が見つかりません。")
-                continue
-
-            # <アカウント名>.xlsx からポスト間隔・モード・実行時間・Chromeプロファイル設定をすべて反映
-            custom_settings = read_account_settings_from_post_file(posts_file)
-            global_time_slot = custom_settings.get("time_slot", "0:00-0:00")
-
-            if "min_interval_sec" in custom_settings:
-                min_d = custom_settings["min_interval_sec"]
-                max_d = custom_settings["max_interval_sec"]
-                print(f"[{name}] 【ポスト間隔適用】{custom_settings.get('interval_str', '')} ({min_d}〜{max_d}秒) のランダム間隔で待機します。")
-            else:
-                min_d = 7200
-                max_d = 21600
-                print(f"[{name}] 【デフォルト間隔適用】120〜360分 ({min_d}〜{max_d}秒) のランダム間隔で待機します。")
-
-            post_mode = custom_settings.get("post_mode", 1)
-            prof_sub = custom_settings.get("profile_dir") or f"chrome_profiles/{name}"
-            prof_dir = os.path.join(BASE_DIR, prof_sub)
-            os.makedirs(prof_dir, exist_ok=True)
-
-            all_posts = read_excel_records(posts_file)
-            unposted = [p_it for p_it in all_posts if str(p_it.get("ステータス", "")).strip() == "未投稿"]
-            ai_cfg_cli = read_ai_post_config_from_xlsx(posts_file)
-            now_dt_check = datetime.now()
-
-            ai_pending_rows = [
-                r for r in (ai_cfg_cli.get("rows") or [])
-                if not any(x in str(r.get("status") or "").strip() for x in ("完了", "投稿済", "削除"))
-                and str(r.get("prompt") or "").strip()
-            ]
-            ai_has_sections = any(str(v or "").strip() for v in (ai_cfg_cli.get("prompt_sections") or {}).values())
-            ai_runnable_now = bool(
-                ai_cfg_cli.get("enabled")
-                and is_now_within_weekdays(now_dt_check, ai_cfg_cli.get("weekdays", "毎日"))
-                and is_within_target_hours(ai_cfg_cli.get("time_slot", "0:00-0:00"))
-                and (ai_pending_rows or ai_has_sections or ai_cfg_cli.get("memo"))
-            )
-
-            eligible_unposted = []
-            for p_it in unposted:
-                s_meta = p_it.get("_sheet_theme_meta") if isinstance(p_it.get("_sheet_theme_meta"), dict) else {}
-                if s_meta and not s_meta.get("enabled", True):
+    main_ai_seq = _AI_WINDOW_USED_SEQ
+    try:
+        with sync_playwright() as p:
+            for acc in accounts:
+                name = str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip()
+                posts_file = os.path.join(BASE_DIR, f"{name}.xlsx")
+                if not os.path.exists(posts_file):
+                    print(f"[{name}] '{posts_file}' が見つかりません。")
                     continue
-                row_slot = ""
-                for k_sl in ["投稿時間", "投稿時間帯", "投稿時刻", "実行時間", "時間帯"]:
-                    v_sl = str(p_it.get(k_sl) or "").strip()
-                    if v_sl and v_sl.lower() not in ["none", "nan"]:
-                        row_slot = v_sl
-                        break
-                row_wd = ""
-                for k_wd in ["曜日", "対象曜日", "weekdays", "weekday"]:
-                    v_wd = str(p_it.get(k_wd) or "").strip()
-                    if v_wd and v_wd.lower() not in ["none", "nan"]:
-                        row_wd = v_wd
-                        break
-                eff_wd = row_wd or str(s_meta.get("weekdays") or "").strip() or "毎日"
-                eff_slot = row_slot or str(s_meta.get("time_slot") or "").strip() or global_time_slot or "0:00-0:00"
-                if is_now_within_weekdays(now_dt_check, eff_wd) and is_within_target_hours(eff_slot):
-                    eligible_unposted.append(p_it)
 
-            if not eligible_unposted and not ai_runnable_now:
-                print(f"[SKIP] [{name}] 実行可能な固定ポストおよびAIポストがありません。")
-                continue
-            unposted = eligible_unposted
-
-            if unposted:
-                if post_mode == 1:
-                    random.shuffle(unposted)
-                    print(f"[{name}] 【モード1: ランダム】未投稿 {len(unposted)} 件をランダム順序で投稿します。")
-                else:
-                    print(f"[{name}] 【モード0: 上から順】未投稿 {len(unposted)} 件を先頭から順に投稿します。")
-
-            acc_log = make_account_logger(name)
-            get_account_images_dir(name, create=True)
-
-            # AIポストが有効なら固定AI専用Window(_ai_window)またはAPIで投稿文を事前生成（例外発生時も固定ポスト窓起動は止めない）
-            ai_generated_payload = None
-            if ai_runnable_now:
+                acc_ai_seq = _AI_WINDOW_USED_SEQ
+                acc_log_ref = print
                 try:
-                    chosen_ai_row = ai_pending_rows[0] if ai_pending_rows else None
-                    ai_txt, ai_used_eng, ai_gen_err = generate_ai_post_text(
-                        name, ai_cfg_cli, prompt_row=chosen_ai_row, playwright_obj=p, base_dir=BASE_DIR, log_func=acc_log
-                    )
-                    if ai_txt:
-                        ai_generated_payload = {
-                            "text": ai_txt,
-                            "engine": ai_used_eng,
-                            "row": chosen_ai_row,
-                        }
-                        acc_log(f"[INFO] 🤖 [{name}] AIポスト事前生成完了 (使用AI: {ai_used_eng} / {len(ai_txt)}文字)")
+
+                    # <アカウント名>.xlsx からポスト間隔・モード・実行時間・Chromeプロファイル設定をすべて反映
+                    custom_settings = read_account_settings_from_post_file(posts_file)
+                    global_time_slot = custom_settings.get("time_slot", "0:00-0:00")
+
+                    if "min_interval_sec" in custom_settings:
+                        min_d = custom_settings["min_interval_sec"]
+                        max_d = custom_settings["max_interval_sec"]
+                        print(f"[{name}] 【ポスト間隔適用】{custom_settings.get('interval_str', '')} ({min_d}〜{max_d}秒) のランダム間隔で待機します。")
                     else:
-                        acc_log(f"[ERROR] [{name}] AIポスト生成失敗 ({ai_used_eng}): {ai_gen_err}")
-                except Exception as e_ai_gen_cli:
-                    acc_log(f"[ERROR] [{name}] AIポスト事前生成例外（固定ポストの実行は継続します）: {e_ai_gen_cli}")
+                        min_d = 7200
+                        max_d = 21600
+                        print(f"[{name}] 【デフォルト間隔適用】120〜360分 ({min_d}〜{max_d}秒) のランダム間隔で待機します。")
 
-            if not unposted and not ai_generated_payload:
-                continue
+                    post_mode = custom_settings.get("post_mode", 1)
+                    prof_sub = custom_settings.get("profile_dir") or f"chrome_profiles/{name}"
+                    prof_dir = os.path.join(BASE_DIR, prof_sub)
+                    os.makedirs(prof_dir, exist_ok=True)
 
-            prof_folder = sanitize_account_folder_name(name)
-            if prof_folder == AI_WINDOW_PROFILE_NAME:
-                prof_folder = f"account_{prof_folder}"
-            prof_dir = os.path.join(BASE_DIR, f"chrome_profiles/{prof_folder}")
-            os.makedirs(prof_dir, exist_ok=True)
-            proxy_str = extract_proxy_from_account(acc)
-            acc_log(f"[INFO] 🪟 [{name}] アカウント別Window (chrome_profiles/{prof_folder}) を起動します...")
-            context = safe_launch_persistent_context(p, prof_dir, headless=False, log_func=acc_log, proxy_str=proxy_str)
-            
-            # auth_token (sessionid) 注入
-            session_token = str(acc.get("auth_token") or acc.get("Authトークン_sessionid") or acc.get("sessionid") or "").strip()
-            if session_token:
-                inject_session_cookies(context, session_token, name, log_func=acc_log)
+                    all_posts = read_excel_records(posts_file)
+                    unposted = [p_it for p_it in all_posts if str(p_it.get("ステータス", "")).strip() == "未投稿"]
+                    ai_cfg_cli = read_ai_post_config_from_xlsx(posts_file)
+                    now_dt_check = datetime.now()
 
-            page = context.pages[0] if context.pages else context.new_page()
-            page.goto("https://www.threads.net/", timeout=60000)
-            time.sleep(3)
+                    ai_pending_rows = [
+                        r for r in (ai_cfg_cli.get("rows") or [])
+                        if not any(x in str(r.get("status") or "").strip() for x in ("完了", "投稿済", "削除"))
+                        and str(r.get("prompt") or "").strip()
+                    ]
+                    ai_has_sections = any(str(v or "").strip() for v in (ai_cfg_cli.get("prompt_sections") or {}).values())
+                    ai_runnable_now = bool(
+                        ai_cfg_cli.get("enabled")
+                        and is_now_within_weekdays(now_dt_check, ai_cfg_cli.get("weekdays", "毎日"))
+                        and is_within_target_hours(ai_cfg_cli.get("time_slot", "0:00-0:00"))
+                        and (ai_pending_rows or ai_has_sections or ai_cfg_cli.get("memo"))
+                    )
 
-            is_cp_cli, cp_why_cli = detect_phone_checkpoint_screen(page)
-            if is_cp_cli:
-                acc_log(f"[WARN] 🚨 [{name}] 携帯電話番号（SMS）確認画面を検知したためアカウント保護停止します（{cp_why_cli}）。")
-                context.close()
-                continue
-
-            cli_acc_state = {"name": name}
-            is_ok = ensure_authenticated_session(page, context, acc, ACCOUNT_CONFIG_FILE, log_func=acc_log, wait_timeout_sec=300, acc_state=cli_acc_state)
-            if not is_ok or cli_acc_state.get("checkpoint_paused"):
-                acc_log(f"[ERROR] [{name}] ログイン認証が未完了またはロック検知のためスキップします。")
-                context.close()
-                continue
-
-            _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True)
-
-            if ai_generated_payload:
-                try:
-                    ai_txt_p = ai_generated_payload["text"]
-                    ai_row_p = ai_generated_payload["row"]
-                    ai_eng_p = ai_generated_payload["engine"]
-                    for close_s in ['svg[aria-label="閉じる"]', 'div[role="button"][aria-label="閉じる"]']:
-                        try:
-                            if page.locator(close_s).first.is_visible(timeout=500):
-                                page.locator(close_s).first.click()
-                                time.sleep(0.8)
-                        except Exception:
-                            pass
-                    for s in ['svg[aria-label="新しい投稿"]', 'svg[aria-label="投稿を作成"]', 'div[role="button"]:has-text("投稿")', 'div[role="button"]:has-text("新しいスレッド")']:
-                        try:
-                            if page.locator(s).first.is_visible(timeout=1000):
-                                page.locator(s).first.click()
+                    eligible_unposted = []
+                    for p_it in unposted:
+                        s_meta = p_it.get("_sheet_theme_meta") if isinstance(p_it.get("_sheet_theme_meta"), dict) else {}
+                        if s_meta and not s_meta.get("enabled", True):
+                            continue
+                        row_slot = ""
+                        for k_sl in ["投稿時間", "投稿時間帯", "投稿時刻", "実行時間", "時間帯"]:
+                            v_sl = str(p_it.get(k_sl) or "").strip()
+                            if v_sl and v_sl.lower() not in ["none", "nan"]:
+                                row_slot = v_sl
                                 break
+                        row_wd = ""
+                        for k_wd in ["曜日", "対象曜日", "weekdays", "weekday"]:
+                            v_wd = str(p_it.get(k_wd) or "").strip()
+                            if v_wd and v_wd.lower() not in ["none", "nan"]:
+                                row_wd = v_wd
+                                break
+                        eff_wd = row_wd or str(s_meta.get("weekdays") or "").strip() or "毎日"
+                        eff_slot = row_slot or str(s_meta.get("time_slot") or "").strip() or global_time_slot or "0:00-0:00"
+                        if is_now_within_weekdays(now_dt_check, eff_wd) and is_within_target_hours(eff_slot):
+                            eligible_unposted.append(p_it)
+
+                    if not eligible_unposted and not ai_runnable_now:
+                        print(f"[SKIP] [{name}] 実行可能な固定ポストおよびAIポストがありません。")
+                        continue
+                    unposted = eligible_unposted
+
+                    if unposted:
+                        if post_mode == 1:
+                            random.shuffle(unposted)
+                            print(f"[{name}] 【モード1: ランダム】未投稿 {len(unposted)} 件をランダム順序で投稿します。")
+                        else:
+                            print(f"[{name}] 【モード0: 上から順】未投稿 {len(unposted)} 件を先頭から順に投稿します。")
+
+                    acc_log = make_account_logger(name)
+                    acc_log_ref = acc_log
+                    get_account_images_dir(name, create=True)
+
+                    # AIポストが有効なら固定AI専用Window(_ai_window)またはAPIで投稿文を事前生成（例外発生時も固定ポスト窓起動は止めない）
+                    ai_generated_payload = None
+                    if ai_runnable_now:
+                        try:
+                            chosen_ai_row = ai_pending_rows[0] if ai_pending_rows else None
+                            ai_theme_step = {}
+                            ai_txt, ai_used_eng, ai_gen_err = generate_ai_post_text(
+                                name, ai_cfg_cli, prompt_row=chosen_ai_row, playwright_obj=p, base_dir=BASE_DIR, log_func=acc_log, theme_step_out=ai_theme_step, commit_theme=False
+                            )
+                            ai_txt_clean = _strip_ai_urls_and_citations(ai_txt or "").strip()
+                            if ai_txt_clean and len(ai_txt_clean) >= 10 and not _is_ai_pending_placeholder(ai_txt_clean) and not _is_ai_refusal_response(ai_txt_clean):
+                                ai_generated_payload = {
+                                    "text": ai_txt_clean,
+                                    "engine": ai_used_eng,
+                                    "row": chosen_ai_row,
+                                    "theme_step": ai_theme_step,
+                                }
+                                acc_log(f"[INFO] 🤖 [{name}] AI文章の出力完了・確定を確認しました (使用AI: {ai_used_eng} / {len(ai_txt_clean)}文字)")
+                            else:
+                                acc_log(f"[ERROR] [{name}] AIポスト生成失敗/未確定 ({ai_used_eng}): {ai_gen_err}")
+                        except Exception as e_ai_gen_cli:
+                            acc_log(f"[ERROR] [{name}] AIポスト事前生成例外（固定ポストの実行は継続します）: {e_ai_gen_cli}")
+
+                    if not unposted and not ai_generated_payload:
+                        continue
+
+                    prof_folder = sanitize_account_folder_name(name)
+                    if prof_folder == AI_WINDOW_PROFILE_NAME:
+                        prof_folder = f"account_{prof_folder}"
+                    prof_dir = os.path.join(BASE_DIR, f"chrome_profiles/{prof_folder}")
+                    os.makedirs(prof_dir, exist_ok=True)
+                    proxy_str = extract_proxy_from_account(acc)
+                    acc_log(f"[INFO] 🪟 [{name}] アカウント別Window (chrome_profiles/{prof_folder}) を起動します...")
+                    context = safe_launch_persistent_context(p, prof_dir, headless=False, log_func=acc_log, proxy_str=proxy_str)
+
+                    # auth_token (sessionid) 注入
+                    session_token = str(acc.get("auth_token") or acc.get("Authトークン_sessionid") or acc.get("sessionid") or "").strip()
+                    if session_token:
+                        inject_session_cookies(context, session_token, name, log_func=acc_log)
+
+                    page = context.pages[0] if context.pages else context.new_page()
+                    page.goto("https://www.threads.net/", timeout=60000)
+                    time.sleep(3)
+
+                    is_cp_cli, cp_why_cli = detect_phone_checkpoint_screen(page)
+                    if is_cp_cli:
+                        acc_log(f"[WARN] 🚨 [{name}] 携帯電話番号（SMS）確認画面を検知したためアカウント保護停止します（{cp_why_cli}）。")
+                        context.close()
+                        continue
+
+                    cli_acc_state = {"name": name}
+                    is_ok = ensure_authenticated_session(page, context, acc, ACCOUNT_CONFIG_FILE, log_func=acc_log, wait_timeout_sec=300, acc_state=cli_acc_state)
+                    if not is_ok or cli_acc_state.get("checkpoint_paused"):
+                        acc_log(f"[ERROR] [{name}] ログイン認証が未完了またはロック検知のためスキップします。")
+                        context.close()
+                        continue
+
+                    _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True)
+
+                    if ai_generated_payload:
+                        try:
+                            ai_txt_p = ai_generated_payload["text"]
+                            ai_row_p = ai_generated_payload["row"]
+                            ai_eng_p = ai_generated_payload["engine"]
+                            raw_ai_topic = (
+                                (ai_row_p.get("topic") if ai_row_p else "")
+                                or str(ai_cfg_cli.get("topic") or "").strip()
+                            ).strip()
+                            ai_target_topic, cli_ai_topic_step = _select_topic_step(
+                                raw_ai_topic,
+                                name,
+                                scope="ai",
+                                base_dir=BASE_DIR,
+                                enable_ab_test=True,
+                                log_func=acc_log,
+                            )
+
+                            for close_s in ['svg[aria-label="閉じる"]', 'div[role="button"][aria-label="閉じる"]']:
+                                try:
+                                    if page.locator(close_s).first.is_visible(timeout=500):
+                                        page.locator(close_s).first.click()
+                                        time.sleep(0.8)
+                                except Exception:
+                                    pass
+                            for s in ['svg[aria-label="新しい投稿"]', 'svg[aria-label="投稿を作成"]', 'div[role="button"]:has-text("投稿")', 'div[role="button"]:has-text("新しいスレッド")']:
+                                try:
+                                    if page.locator(s).first.is_visible(timeout=1000):
+                                        page.locator(s).first.click()
+                                        break
+                                except Exception:
+                                    pass
+                            time.sleep(2)
+                            dlg_ai = page.locator('div[role="dialog"], div[aria-modal="true"]').last
+                            try:
+                                dlg_ai_ref = dlg_ai if dlg_ai.is_visible() else None
+                            except Exception:
+                                dlg_ai_ref = None
+                            tb_ai = (dlg_ai_ref if dlg_ai_ref is not None else page).locator('div[role="textbox"], div[contenteditable="true"]').last
+                            if ai_target_topic:
+                                set_topic_in_threads_composer(
+                                    page,
+                                    dlg_ai_ref,
+                                    ai_target_topic,
+                                    body_textbox=tb_ai,
+                                    log_func=acc_log,
+                                )
+                                time.sleep(0.4)
+                            tb_ai.click()
+                            for line_ai in ai_txt_p.split("\n"):
+                                tb_ai.press_sequentially(line_ai, delay=random.randint(15, 30))
+                                tb_ai.press("Enter")
+                                time.sleep(0.1)
+                            time.sleep(1.5)
+                            page.locator('div[role="button"]:has-text("投稿する"), div[role="button"]:has-text("投稿")').last.click()
+                            time.sleep(4)
+                            fin_ai = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                            if cli_ai_topic_step:
+                                _commit_topic_step(cli_ai_topic_step)
+                            ai_t_step = ai_generated_payload.get("theme_step") or {}
+                            if ai_t_step:
+                                _commit_ai_theme_step(ai_t_step)
+                                next_t_disp = str(ai_t_step.get("next_theme_title") or "").lstrip("■◆▼★☆◎□◇●○▶▷ \t").strip() or "順番リスト"
+                                next_it_tot = int(ai_t_step.get("next_total_items") or 0)
+                                next_it_idx = int(ai_t_step.get("next_item_idx") or 0)
+                                next_it_txt = str(ai_t_step.get("next_item_text") or "").strip()
+                                next_sub_disp = f" (項目 {next_it_idx + 1}/{next_it_tot}: {next_it_txt})" if next_it_tot > 0 else ""
+                                acc_log(f"[INFO] 🔄 [{name}] テーマ順番進行: 次回テーマ ➔ {next_t_disp}{next_sub_disp}")
+                            w_row_ai = record_ai_post_result_in_xlsx(
+                                posts_file,
+                                row_idx=(ai_row_p.get("_row_idx") if ai_row_p else None),
+                                prompt_text=((ai_row_p.get("prompt") if ai_row_p else ai_cfg_cli.get("memo")) or ""),
+                                topic=ai_target_topic or raw_ai_topic,
+                                delete_after=(ai_row_p.get("delete_after") if ai_row_p else ""),
+                                generated_text=ai_txt_p,
+                                engine_used=ai_eng_p,
+                                status="投稿完了",
+                                finish_time=fin_ai,
+                                theme_note=ai_t_step.get("step_label", ""),
+                            )
+                            acc_log(f"[SUCCESS] [{name}] 🤖 AIポスト投稿完了 (使用AI: {ai_eng_p}, コミュニティ/トピック: {ai_target_topic or 'なし'})！AIポストシート更新")
+                            del_ai = (ai_row_p.get("delete_after") if ai_row_p else "")
+                            if del_ai and (w_row_ai or (ai_row_p and ai_row_p.get("_row_idx"))):
+                                enqueue_pending_delete_job(
+                                    profile_dir=prof_dir,
+                                    account_name=name,
+                                    posts_file=posts_file,
+                                    row_idx=int(w_row_ai or ai_row_p["_row_idx"]),
+                                    sheet_name=ai_cfg_cli.get("sheet_name") or "AIポスト",
+                                    post_id=(ai_row_p.get("id") if ai_row_p else "AI"),
+                                    delete_spec=del_ai,
+                                    profile_handle=name,
+                                    text_content=ai_txt_p,
+                                )
+                        except Exception as e_ai_cli:
+                            acc_log(f"[ERROR] [{name}] 🤖 AIポスト投稿エラー: {e_ai_cli}")
+
+                    for post_item in unposted:
+                        if get_due_pending_deletes(prof_dir):
+                            if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True) == -1:
+                                break
+                        s_meta = post_item.get("_sheet_theme_meta") if isinstance(post_item.get("_sheet_theme_meta"), dict) else {}
+                        row_slot = ""
+                        for k_sl in ["投稿時間", "投稿時間帯", "投稿時刻", "実行時間", "時間帯"]:
+                            v_sl = str(post_item.get(k_sl) or "").strip()
+                            if v_sl and v_sl.lower() not in ["none", "nan"]:
+                                row_slot = v_sl
+                                break
+                        row_wd = ""
+                        for k_wd in ["曜日", "対象曜日", "weekdays", "weekday"]:
+                            v_wd = str(post_item.get(k_wd) or "").strip()
+                            if v_wd and v_wd.lower() not in ["none", "nan"]:
+                                row_wd = v_wd
+                                break
+                        eff_wd = row_wd or str(s_meta.get("weekdays") or "").strip() or "毎日"
+                        eff_slot = row_slot or str(s_meta.get("time_slot") or "").strip() or global_time_slot or "0:00-0:00"
+                        post_id_skip = post_item.get("ID") or post_item.get("id") or post_item["_row_idx"] - 1
+                        if not is_now_within_weekdays(datetime.now(), eff_wd):
+                            acc_log(f"[INFO] ⏭️ [{name}] Post #{post_id_skip} は対象曜日 ({eff_wd}) 外のため即スキップして次のポストへ進みます。")
+                            continue
+                        if not is_within_target_hours(eff_slot):
+                            acc_log(f"[INFO] ⏭️ [{name}] Post #{post_id_skip} は投稿時間 ({eff_slot}) 外のため即スキップして次のポストへ進みます。")
+                            continue
+
+                        row_idx = post_item["_row_idx"]
+                        post_id = post_item.get("ID") or post_item.get("id") or row_idx - 1
+
+                        # ポスト文章
+                        text = ""
+                        for k in ["ポスト文章", "投稿本文", "ツイート文章", "本文", "テキスト", "text"]:
+                            if k in post_item and post_item[k] is not None and str(post_item[k]).strip() != "":
+                                text = str(post_item[k]).strip()
+                                break
+
+                        # 画像
+                        raw_img = ""
+                        for k in ["画像ファイルパス", "設定セル", "画像", "画像パス", "image"]:
+                            if k in post_item and post_item[k] is not None and str(post_item[k]).strip() != "":
+                                raw_img = str(post_item[k]).strip()
+                                break
+                        resolved_img = resolve_image_path(raw_img, text, account_name=name)
+                        raw_reg_topic = (
+                            str(post_item.get("コミュニティまたはトピック") or post_item.get("トピック") or post_item.get("コミュニティ") or "").strip()
+                            or str(acc.get("コミュニティまたはトピック") or acc.get("トピック") or acc.get("コミュニティ") or "").strip()
+                            or str(custom_settings.get("topic") or "").strip()
+                        ).strip()
+                        reg_target_topic, cli_reg_topic_step = _select_topic_step(
+                            raw_reg_topic,
+                            name,
+                            scope="reg",
+                            base_dir=BASE_DIR,
+                            enable_ab_test=True,
+                            log_func=acc_log,
+                        )
+
+                        acc_log(f"[{name}] Post #{post_id} ({len(text)}文字, コミュニティ/トピック: {reg_target_topic or 'なし'}) 投稿中...")
+
+                        for close_s in ['svg[aria-label="閉じる"]', 'div[role="button"][aria-label="閉じる"]']:
+                            try:
+                                if page.locator(close_s).first.is_visible(timeout=500):
+                                    page.locator(close_s).first.click()
+                                    time.sleep(1)
+                            except Exception:
+                                pass
+
+                        for s in ['svg[aria-label="新しい投稿"]', 'svg[aria-label="投稿を作成"]', 'div[role="button"]:has-text("投稿")', 'div[role="button"]:has-text("新しいスレッド")']:
+                            try:
+                                if page.locator(s).first.is_visible(timeout=1000):
+                                    page.locator(s).first.click()
+                                    break
+                            except Exception:
+                                pass
+                        time.sleep(2)
+
+                        dlg_reg = page.locator('div[role="dialog"], div[aria-modal="true"]').last
+                        try:
+                            dlg_reg_ref = dlg_reg if dlg_reg.is_visible() else None
+                        except Exception:
+                            dlg_reg_ref = None
+                        tb = (dlg_reg_ref if dlg_reg_ref is not None else page).locator('div[role="textbox"], div[contenteditable="true"]').last
+                        if reg_target_topic:
+                            set_topic_in_threads_composer(
+                                page,
+                                dlg_reg_ref,
+                                reg_target_topic,
+                                body_textbox=tb,
+                                log_func=acc_log,
+                            )
+                            time.sleep(0.4)
+                        tb.click()
+                        for line in text.split("\n"):
+                            tb.press_sequentially(line, delay=random.randint(15, 30))
+                            tb.press("Enter")
+                            time.sleep(0.1)
+                        time.sleep(1)
+
+                        if resolved_img:
+                            acc_log(f"[{name}] 画像添付: {os.path.basename(resolved_img)}")
+                            file_input = page.locator('input[type="file"]').first
+                            if file_input:
+                                file_input.set_input_files(resolved_img)
+                                time.sleep(2.5)
+
+                        time.sleep(1.5)
+                        page.locator('div[role="button"]:has-text("投稿する"), div[role="button"]:has-text("投稿")').last.click()
+                        time.sleep(4)
+
+                        captured_url = ""
+                        try:
+                            captured_url = page.evaluate("""(handle) => {
+                                const hLower = (handle || '').toLowerCase();
+                                const toastLinks = Array.from(document.querySelectorAll('[role="status"] a[href*="/post/"], [role="alert"] a[href*="/post/"], div[aria-live] a[href*="/post/"]'));
+                                for (const a of toastLinks) {
+                                    const href = (a.getAttribute('href') || '').trim();
+                                    if (href) return href.startsWith('http') ? href : ('https://www.threads.com' + href);
+                                }
+                                if (hLower) {
+                                    const links = Array.from(document.querySelectorAll('a[href*="/post/"]'));
+                                    for (const a of links) {
+                                        const href = (a.getAttribute('href') || '').trim();
+                                        if (href.toLowerCase().includes('/@' + hLower + '/post/')) {
+                                            return href.startsWith('http') ? href : ('https://www.threads.com' + href);
+                                        }
+                                    }
+                                }
+                                return '';
+                            }""", name or "") or ""
+                        except Exception:
+                            captured_url = ""
+
+                        finish_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        if cli_reg_topic_step:
+                            _commit_topic_step(cli_reg_topic_step)
+                        update_post_status(posts_file, row_idx, status="投稿完了", finish_time=finish_time, sheet_name=post_item.get("_sheet_name"))
+                        acc_log(f"[SUCCESS] [{name}] Post #{post_id} 投稿完了！Excel更新")
+
+                        del_spec_cli = _extract_delete_after_cli(post_item)
+                        if del_spec_cli:
+                            del_job = enqueue_pending_delete_job(
+                                profile_dir=prof_dir,
+                                account_name=name,
+                                posts_file=posts_file,
+                                row_idx=row_idx,
+                                sheet_name=post_item.get("_sheet_name") or "",
+                                post_id=post_id,
+                                delete_spec=del_spec_cli,
+                                post_url=captured_url,
+                                profile_handle=name,
+                                text_content=text,
+                            )
+                            if del_job:
+                                acc_log(f"[INFO] 🗑️ [{name}] Post #{post_id} の自動削除を予約: {_format_duration_jp(del_job['delay_sec'])}後 ({datetime.fromtimestamp(del_job['delete_at_ts']).strftime('%H:%M:%S')} 予定)")
+
+                        wait_sec = random.randint(min_d, max_d)
+                        if wait_sec >= 60:
+                            acc_log(f"[*] BAN防止のため {wait_sec} 秒 (約 {wait_sec // 60} 分) 待機中...")
+                        else:
+                            acc_log(f"[*] BAN防止のため {wait_sec} 秒待機中...")
+                        for _w_i in range(wait_sec):
+                            if _w_i % 5 == 0 and get_due_pending_deletes(prof_dir):
+                                if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True) == -1:
+                                    break
+                            time.sleep(1)
+
+                    while True:
+                        rem_jobs_cli = load_pending_deletes(prof_dir)
+                        if not rem_jobs_cli:
+                            break
+                        if get_due_pending_deletes(prof_dir):
+                            if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=False) == -1:
+                                break
+                            continue
+                        next_ts = min(float(j.get("delete_at_ts") or time.time()) for j in rem_jobs_cli)
+                        time.sleep(max(1, min(5, int(next_ts - time.time()))))
+
+                    try:
+                        save_portable_session_file(context, prof_dir, name, log_func=acc_log)
+                        save_context_cookies_to_excel(context, ACCOUNT_CONFIG_FILE, name, log_func=acc_log)
+                    except Exception:
+                        pass
+                    context.close()
+                finally:
+                    if _AI_WINDOW_USED_SEQ != acc_ai_seq:
+                        try:
+                            close_fixed_ai_window(base_dir=BASE_DIR, cdp_port=AI_WINDOW_CDP_PORT, log_func=acc_log_ref)
                         except Exception:
                             pass
-                    time.sleep(2)
-                    tb_ai = page.locator('div[role="textbox"], div[contenteditable="true"]').first
-                    tb_ai.click()
-                    for line_ai in ai_txt_p.split("\n"):
-                        tb_ai.press_sequentially(line_ai, delay=random.randint(15, 30))
-                        tb_ai.press("Enter")
-                        time.sleep(0.1)
-                    time.sleep(1.5)
-                    page.locator('div[role="button"]:has-text("投稿する"), div[role="button"]:has-text("投稿")').last.click()
-                    time.sleep(4)
-                    fin_ai = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    w_row_ai = record_ai_post_result_in_xlsx(
-                        posts_file,
-                        row_idx=(ai_row_p.get("_row_idx") if ai_row_p else None),
-                        prompt_text=((ai_row_p.get("prompt") if ai_row_p else ai_cfg_cli.get("memo")) or ""),
-                        topic=(ai_row_p.get("topic") if ai_row_p else ""),
-                        delete_after=(ai_row_p.get("delete_after") if ai_row_p else ""),
-                        generated_text=ai_txt_p,
-                        engine_used=ai_eng_p,
-                        status="投稿完了",
-                        finish_time=fin_ai,
-                    )
-                    acc_log(f"[SUCCESS] [{name}] 🤖 AIポスト投稿完了 (使用AI: {ai_eng_p})！AIポストシート更新")
-                    del_ai = (ai_row_p.get("delete_after") if ai_row_p else "")
-                    if del_ai and (w_row_ai or (ai_row_p and ai_row_p.get("_row_idx"))):
-                        enqueue_pending_delete_job(
-                            profile_dir=prof_dir,
-                            account_name=name,
-                            posts_file=posts_file,
-                            row_idx=int(w_row_ai or ai_row_p["_row_idx"]),
-                            sheet_name=ai_cfg_cli.get("sheet_name") or "AIポスト",
-                            post_id=(ai_row_p.get("id") if ai_row_p else "AI"),
-                            delete_spec=del_ai,
-                            profile_handle=name,
-                            text_content=ai_txt_p,
-                        )
-                except Exception as e_ai_cli:
-                    acc_log(f"[ERROR] [{name}] 🤖 AIポスト投稿エラー: {e_ai_cli}")
-
-            for post_item in unposted:
-                if get_due_pending_deletes(prof_dir):
-                    if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True) == -1:
-                        break
-                s_meta = post_item.get("_sheet_theme_meta") if isinstance(post_item.get("_sheet_theme_meta"), dict) else {}
-                row_slot = ""
-                for k_sl in ["投稿時間", "投稿時間帯", "投稿時刻", "実行時間", "時間帯"]:
-                    v_sl = str(post_item.get(k_sl) or "").strip()
-                    if v_sl and v_sl.lower() not in ["none", "nan"]:
-                        row_slot = v_sl
-                        break
-                row_wd = ""
-                for k_wd in ["曜日", "対象曜日", "weekdays", "weekday"]:
-                    v_wd = str(post_item.get(k_wd) or "").strip()
-                    if v_wd and v_wd.lower() not in ["none", "nan"]:
-                        row_wd = v_wd
-                        break
-                eff_wd = row_wd or str(s_meta.get("weekdays") or "").strip() or "毎日"
-                eff_slot = row_slot or str(s_meta.get("time_slot") or "").strip() or global_time_slot or "0:00-0:00"
-                post_id_skip = post_item.get("ID") or post_item.get("id") or post_item["_row_idx"] - 1
-                if not is_now_within_weekdays(datetime.now(), eff_wd):
-                    acc_log(f"[INFO] ⏭️ [{name}] Post #{post_id_skip} は対象曜日 ({eff_wd}) 外のため即スキップして次のポストへ進みます。")
-                    continue
-                if not is_within_target_hours(eff_slot):
-                    acc_log(f"[INFO] ⏭️ [{name}] Post #{post_id_skip} は投稿時間 ({eff_slot}) 外のため即スキップして次のポストへ進みます。")
-                    continue
-
-                row_idx = post_item["_row_idx"]
-                post_id = post_item.get("ID") or post_item.get("id") or row_idx - 1
-                
-                # ポスト文章
-                text = ""
-                for k in ["ポスト文章", "投稿本文", "ツイート文章", "本文", "テキスト", "text"]:
-                    if k in post_item and post_item[k] is not None and str(post_item[k]).strip() != "":
-                        text = str(post_item[k]).strip()
-                        break
-                
-                # 画像
-                raw_img = ""
-                for k in ["画像ファイルパス", "設定セル", "画像", "画像パス", "image"]:
-                    if k in post_item and post_item[k] is not None and str(post_item[k]).strip() != "":
-                        raw_img = str(post_item[k]).strip()
-                        break
-                resolved_img = resolve_image_path(raw_img, text, account_name=name)
-
-                acc_log(f"[{name}] Post #{post_id} ({len(text)}文字) 投稿中...")
-
-                for close_s in ['svg[aria-label="閉じる"]', 'div[role="button"][aria-label="閉じる"]']:
-                    try:
-                        if page.locator(close_s).first.is_visible(timeout=500):
-                            page.locator(close_s).first.click()
-                            time.sleep(1)
-                    except Exception:
-                        pass
-
-                for s in ['svg[aria-label="新しい投稿"]', 'svg[aria-label="投稿を作成"]', 'div[role="button"]:has-text("投稿")', 'div[role="button"]:has-text("新しいスレッド")']:
-                    try:
-                        if page.locator(s).first.is_visible(timeout=1000):
-                            page.locator(s).first.click()
-                            break
-                    except Exception:
-                        pass
-                time.sleep(2)
-
-                tb = page.locator('div[role="textbox"], div[contenteditable="true"]').first
-                tb.click()
-                for line in text.split("\n"):
-                    tb.press_sequentially(line, delay=random.randint(15, 30))
-                    tb.press("Enter")
-                    time.sleep(0.1)
-                time.sleep(1)
-
-                if resolved_img:
-                    acc_log(f"[{name}] 画像添付: {os.path.basename(resolved_img)}")
-                    file_input = page.locator('input[type="file"]').first
-                    if file_input:
-                        file_input.set_input_files(resolved_img)
-                        time.sleep(2.5)
-
-                time.sleep(1.5)
-                page.locator('div[role="button"]:has-text("投稿する"), div[role="button"]:has-text("投稿")').last.click()
-                time.sleep(4)
-
-                captured_url = ""
-                try:
-                    captured_url = page.evaluate("""(handle) => {
-                        const hLower = (handle || '').toLowerCase();
-                        const toastLinks = Array.from(document.querySelectorAll('[role="status"] a[href*="/post/"], [role="alert"] a[href*="/post/"], div[aria-live] a[href*="/post/"]'));
-                        for (const a of toastLinks) {
-                            const href = (a.getAttribute('href') || '').trim();
-                            if (href) return href.startsWith('http') ? href : ('https://www.threads.com' + href);
-                        }
-                        if (hLower) {
-                            const links = Array.from(document.querySelectorAll('a[href*="/post/"]'));
-                            for (const a of links) {
-                                const href = (a.getAttribute('href') || '').trim();
-                                if (href.toLowerCase().includes('/@' + hLower + '/post/')) {
-                                    return href.startsWith('http') ? href : ('https://www.threads.com' + href);
-                                }
-                            }
-                        }
-                        return '';
-                    }""", name or "") or ""
-                except Exception:
-                    captured_url = ""
-
-                finish_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                update_post_status(posts_file, row_idx, status="投稿完了", finish_time=finish_time, sheet_name=post_item.get("_sheet_name"))
-                acc_log(f"[SUCCESS] [{name}] Post #{post_id} 投稿完了！Excel更新")
-
-                del_spec_cli = _extract_delete_after_cli(post_item)
-                if del_spec_cli:
-                    del_job = enqueue_pending_delete_job(
-                        profile_dir=prof_dir,
-                        account_name=name,
-                        posts_file=posts_file,
-                        row_idx=row_idx,
-                        sheet_name=post_item.get("_sheet_name") or "",
-                        post_id=post_id,
-                        delete_spec=del_spec_cli,
-                        post_url=captured_url,
-                        profile_handle=name,
-                        text_content=text,
-                    )
-                    if del_job:
-                        acc_log(f"[INFO] 🗑️ [{name}] Post #{post_id} の自動削除を予約: {_format_duration_jp(del_job['delay_sec'])}後 ({datetime.fromtimestamp(del_job['delete_at_ts']).strftime('%H:%M:%S')} 予定)")
-
-                wait_sec = random.randint(min_d, max_d)
-                if wait_sec >= 60:
-                    acc_log(f"[*] BAN防止のため {wait_sec} 秒 (約 {wait_sec // 60} 分) 待機中...")
-                else:
-                    acc_log(f"[*] BAN防止のため {wait_sec} 秒待機中...")
-                for _w_i in range(wait_sec):
-                    if _w_i % 5 == 0 and get_due_pending_deletes(prof_dir):
-                        if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=True) == -1:
-                            break
-                    time.sleep(1)
-
-            while True:
-                rem_jobs_cli = load_pending_deletes(prof_dir)
-                if not rem_jobs_cli:
-                    break
-                if get_due_pending_deletes(prof_dir):
-                    if _cli_process_due_deletes(page, context, name, prof_dir, acc_log, restore_home=False) == -1:
-                        break
-                    continue
-                next_ts = min(float(j.get("delete_at_ts") or time.time()) for j in rem_jobs_cli)
-                time.sleep(max(1, min(5, int(next_ts - time.time()))))
-
-            context.close()
+    finally:
+        if _AI_WINDOW_USED_SEQ != main_ai_seq:
+            try:
+                close_fixed_ai_window(base_dir=BASE_DIR, cdp_port=AI_WINDOW_CDP_PORT, log_func=print)
+            except Exception:
+                pass
 
 if __name__ == "__main__":
+    import atexit
+    atexit.register(lambda: close_fixed_ai_window(base_dir=BASE_DIR, cdp_port=AI_WINDOW_CDP_PORT, log_func=None) if _AI_WINDOW_USED_SEQ > 0 else False)
     main()

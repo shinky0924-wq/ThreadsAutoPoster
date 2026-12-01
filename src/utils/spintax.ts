@@ -191,99 +191,158 @@ export const AI_ENGINES_META: AiEngineMeta[] = [
   { id: 'chrome_builtin', label: 'chrome_builtin (Chrome内蔵AI)', defaultModel: 'gemini-nano', modeNote: '固定AI専用Window内蔵AI専用', placeholderKeyOrUrl: '空欄可 (固定AI専用Window内で実行)' },
 ];
 
-export const FIXED_AI_SYSTEM_PROMPT = `以下の内容を確認したうえで、設定されたキャラ・指示に沿った魅力的なスレッズのポストのメッセージを作成してください。
-【作成方針（自動選定）】
-設定されたキャラ・指示に沿った切り口を内部で3パターン（共感・補足・視点の共有など）検討し、対象の投稿に最も自然で噛み合っている1つだけを選んでください。
-※検討過程や他案・比較・番号（1. 2. 3. 等）は一切書かず、選んだ1つのポストの本文のみを出力してください。`;
-
 export interface AiPromptSectionDef {
+  num: string;
   key: keyof AiPromptSections;
   label: string;
   defaultValue: string;
   description: string;
+  wrapHeader?: boolean;
 }
 
 export const AI_PROMPT_SECTION_META: AiPromptSectionDef[] = [
   {
+    num: '00',
+    key: 'intro',
+    label: '導入文',
+    wrapHeader: false,
+    defaultValue: '以下の内容を確認したうえで、設定されたキャラ・指示に沿った魅力的なスレッズのポストのメッセージを作成してください。',
+    description: 'AIへ渡す全体の導入文（固定プロンプト）です（【】なしで先頭にそのまま送信／内容変更や空欄での省略が可能）',
+  },
+  {
+    num: '01',
+    key: 'role',
+    label: 'あなたの役割',
+    wrapHeader: true,
+    defaultValue: 'あなたは読者の悩みや関心に寄り添いながら、分かりやすく魅力的な日本語のThreads(スレッズ)投稿を作成するプロのSNS運用担当です。',
+    description: 'AIにどのような立場で投稿を作成させるかを設定します（空欄で省略可）',
+  },
+  {
+    num: '02',
     key: 'character',
     label: 'キャラ設定',
+    wrapHeader: true,
     defaultValue: 'あなたはThreads(スレッズ)で役立つ発信をする親しみやすく魅力的なユーザーです。',
-    description: '年齢層・立場・発信ジャンル・店舗の雰囲気など、発信者の人物像を設定します（空欄で省略可）',
+    description: 'アカウントの人物像・性格・立場を設定します（空欄で省略可）',
   },
   {
+    num: '03',
     key: 'target',
     label: 'ターゲット層',
+    wrapHeader: true,
     defaultValue: '日々の暮らしや仕事を少し良くしたいと思っている20〜40代のユーザー。小さな悩みや気づきに共感しやすい層。',
-    description: '「誰に届けるか」の指定です。発信側の「キャラ設定」とは別に、読者の属性・悩み・興味関心をAIに伝えます（空欄で省略可）',
+    description: '誰に向けて発信するのか（読者の属性・悩み・興味関心）を設定します（空欄で省略可）',
   },
   {
-    key: 'usp',
-    label: '自店の強み・アピールポイント（USP）',
+    num: '04',
+    key: 'purpose',
+    label: 'ポストの目的',
+    wrapHeader: true,
+    defaultValue: '読者の疑問や不安を和らげ、安心感と信頼を積み重ねながら自然な共感・保存・プロフィール確認につなげること。',
+    description: '発信によって何を達成したいのかを設定します（空欄で省略可）',
+  },
+  {
+    num: '05',
+    key: 'knowledgeDb',
+    label: 'アカウント知識DB',
+    wrapHeader: true,
     defaultValue: '・初めての方でも不安なく一歩を踏み出せる丁寧な事前サポート\n・自分のペースで無理なく続けやすい柔軟な環境と安心感\n・プライバシーへの配慮と相談しやすい雰囲気',
-    description: '他店・他アカウントにはない自店ならではの強みやメリット・差別化ポイントを記述します（空欄で省略可）',
+    description: '投稿作成に使用する専門知識・店舗情報・自店の強み（USP）などを記述します（空欄で省略可）',
   },
   {
+    num: '06',
     key: 'theme',
     label: '投稿テーマ（切り口）',
+    wrapHeader: true,
     defaultValue: '読者が日常でふと感じる小さな疑問や不安への共感と、安心感につながる視点の共有',
-    description: '今回どんな切り口・話題で書くか（例: 不安解消・体験談風・1日の流れ・Q&A・豆知識など）を指定します（空欄で省略可）',
+    description: 'どのような話題をどんな視点で発信するかを設定します（複数見出し・箇条書き・カンマ「,」区切り時は毎回1項目ずつ自動順番ループ／空欄で省略可）',
   },
   {
+    num: '07',
     key: 'cta',
     label: '具体的なCTA（行動喚起）',
+    wrapHeader: true,
     defaultValue: '押し売り感は出さず、興味を持った読者が自然に保存・リプライ・プロフィールの案内ページ確認をしたくなる一言で締めくくること。',
-    description: '投稿の最後に読者に取ってほしい具体的な行動（プロフィールの案内確認・DM/LINE相談・保存・リプライ等）を指定します（空欄で省略可）',
+    description: '読者にどのような行動を促すかを設定します（空欄で省略可）',
   },
   {
+    num: '08',
     key: 'toneRule',
     label: '口調・文体ルール',
+    wrapHeader: true,
     defaultValue: '一人称は使わず自然なです・ます調で、親しみやすく柔らかい文体にしてください。絵文字は文末に0〜1個まで、感嘆符（！）の連続は控えてください。',
-    description: '一人称・敬語/タメ口・絵文字や記号の癖など、文章のトーンと口調を指定します（空欄で省略可）',
+    description: '言葉遣い・文章の長さ・絵文字などのルールを設定します（空欄で省略可）',
   },
   {
-    key: 'prompt',
-    label: 'プロンプト',
-    defaultValue: 'ターゲット層の悩みや関心に寄り添い、自店の強みやテーマの切り口を自然に織り交ぜながら、思わず共感や保存をしたくなる日本語のThreadsポストを作成してください。ハッシュタグや絵文字の多用は控えてください。',
-    description: '内容の作り方・文字数目安など具体的な作成指示を記述してください（改行を保持したままAIへ送信されます）',
+    num: '09',
+    key: 'postConditions',
+    label: '今回のポスト条件・依頼内容',
+    wrapHeader: true,
+    defaultValue: 'ターゲット層の悩みや関心に寄り添い、アカウント知識DBや今回の投稿テーマ（切り口）を自然に織り交ぜた共感性の高い投稿にしてください。',
+    description: '今回作成するポストのテーマや条件・盛り込みたい前提を記述します（空欄で省略可）',
   },
   {
-    key: 'samples',
-    label: 'お手本サンプル',
+    num: '10',
+    key: 'creationInstruction',
+    label: 'ポスト作成指示',
+    wrapHeader: true,
+    defaultValue: '上記の前提・役割・目的に沿って、読者が思わず共感や保存をしたくなる自然な日本語のThreadsポストを1つ作成してください。ハッシュタグや絵文字の多用は控えてください。',
+    description: '投稿文を作成する際の具体的な手順を記述します（空欄で省略可）',
+  },
+  {
+    num: '11',
+    key: 'selectionPolicy',
+    label: '作成方針（自動選定）',
+    wrapHeader: true,
     defaultValue:
-      '例1: 朝のたった5分で今日やることを3つだけ書き出すようにしたら、1日の焦りが驚くほど減りました。全部完璧にやろうとしない方が案外うまくいきますよね✨\n例2: 「あとでやろう」はだいたい忘れるので、2分で終わることはその場で片付けるようにしています。小さなストレスが溜まらなくておすすめです。',
-    description: 'このアカウントらしい理想の投稿例を2〜3個記述してください。AIがトーンと距離感の参考にします（空欄で省略可）',
+      '設定されたキャラ・指示に沿った切り口を内部で3パターン（共感・補足・視点の共有など）検討し、対象の投稿に最も自然で噛み合っている1つだけを選んでください。\n※検討過程や他案・比較・番号（1. 2. 3. 等）は一切書かず、選んだ1つのポストの本文のみを出力してください。',
+    description: 'テーマ・構成・切り口などの自動選択方針を設定します（内容変更や空欄での省略が可能）',
   },
   {
+    num: '12',
     key: 'ngRules',
     label: 'NGルール',
+    wrapHeader: true,
     defaultValue:
-      '・「素晴らしいですね！」「応援しています！」などの定型的なお世辞やAIっぽい表現は禁止\n・宣伝・営業・勧誘・過度なハッシュタグ（#）は禁止',
-    description: '禁止ワード・AIっぽい定型句の禁止・避ける話題など、アカウント別のNGルールを記述してください（空欄で省略可）',
+      '・「素晴らしいですね！」「応援しています！」などの定型的なお世辞やAIっぽい表現は禁止\n・宣伝・営業・勧誘・誇張・虚偽情報・過度なハッシュタグ（#）は禁止',
+    description: '禁止事項・誇張・虚偽情報などアカウント別のNGルールを記述します（空欄で省略可）',
   },
   {
+    num: '13',
     key: 'outputRule',
     label: '出力ルール',
+    wrapHeader: true,
     defaultValue:
-      '※出力は投稿するメッセージ本文のみ（140〜400文字以内）で返してください。挨拶や前置き（例：「了解しました」「投稿案:」）や引用符などの余計な注釈は一切含めないでください。',
-    description: '本文のみ出力・前置きや「」禁止・文字数上限などの最終整形ルールです（空欄で省略可）',
+      '※出力は投稿するメッセージ本文のみ（140〜400文字以内・1投稿分）で返してください。挨拶や前置き（例：「了解しました」「投稿案:」）や引用符などの余計な注釈、Web検索時のURL・リンク・出典・引用番号（[1]など）は一切含めないでください。',
+    description: '文字数・投稿数・出力形式などの最終整形ルールです（空欄で省略可）',
   },
 ];
 
 export function createDefaultAiPromptSections(
   overrides?: Partial<AiPromptSections>
 ): AiPromptSections {
-  const ov = (overrides || {}) as Partial<AiPromptSections> & { purpose?: string };
+  const ov = (overrides || {}) as Partial<AiPromptSections> & {
+    fixedIntro?: string;
+    usp?: string;
+    prompt?: string;
+  };
+  const byKey = (k: keyof AiPromptSections) =>
+    AI_PROMPT_SECTION_META.find((m) => m.key === k)?.defaultValue || '';
   return {
-    character: ov.character ?? AI_PROMPT_SECTION_META[0].defaultValue,
-    target: ov.target ?? AI_PROMPT_SECTION_META[1].defaultValue,
-    usp: ov.usp ?? AI_PROMPT_SECTION_META[2].defaultValue,
-    theme: ov.theme ?? AI_PROMPT_SECTION_META[3].defaultValue,
-    cta: ov.cta ?? ov.purpose ?? AI_PROMPT_SECTION_META[4].defaultValue,
-    toneRule: ov.toneRule ?? AI_PROMPT_SECTION_META[5].defaultValue,
-    prompt: ov.prompt ?? AI_PROMPT_SECTION_META[6].defaultValue,
-    samples: ov.samples ?? AI_PROMPT_SECTION_META[7].defaultValue,
-    ngRules: ov.ngRules ?? AI_PROMPT_SECTION_META[8].defaultValue,
-    outputRule: ov.outputRule ?? AI_PROMPT_SECTION_META[9].defaultValue,
+    intro: ov.intro ?? ov.fixedIntro ?? byKey('intro'),
+    role: ov.role ?? byKey('role'),
+    character: ov.character ?? byKey('character'),
+    target: ov.target ?? byKey('target'),
+    purpose: ov.purpose ?? byKey('purpose'),
+    knowledgeDb: ov.knowledgeDb ?? ov.usp ?? byKey('knowledgeDb'),
+    theme: ov.theme ?? byKey('theme'),
+    cta: ov.cta ?? byKey('cta'),
+    toneRule: ov.toneRule ?? byKey('toneRule'),
+    postConditions: ov.postConditions ?? byKey('postConditions'),
+    creationInstruction: ov.creationInstruction ?? ov.prompt ?? byKey('creationInstruction'),
+    selectionPolicy: ov.selectionPolicy ?? byKey('selectionPolicy'),
+    ngRules: ov.ngRules ?? byKey('ngRules'),
+    outputRule: ov.outputRule ?? byKey('outputRule'),
   };
 }
 
@@ -323,6 +382,21 @@ export function parseCommaTokens(raw?: string): string[] {
     .split(/[,，、;；]+/)
     .map((t) => t.trim())
     .filter(Boolean);
+}
+
+export function parseTopicCandidates(rawVal?: string): string[] {
+  if (!rawVal) return [];
+  const tokens = String(rawVal).split(/[,，、/|\n]+/);
+  const cleaned: string[] = [];
+  for (const tok of tokens) {
+    const clean = tok.trim().replace(/^#+/, '').trim();
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (low === 'none' || low === 'nan') continue;
+    if (/^\+?\d+(\.0+)?$/.test(clean)) continue;
+    if (!cleaned.includes(clean)) cleaned.push(clean);
+  }
+  return cleaned;
 }
 
 export function parseAiEngineList(raw?: string): AiEngineId[] {
@@ -392,6 +466,195 @@ export function createDefaultAiPostConfig(overrides?: Partial<AiPostConfig>): Ai
   };
 }
 
+export interface AiThemeGroup {
+  title: string;
+  key: string;
+  items: string[];
+}
 
+function normalizeAiThemeKey(text: string): string {
+  const nfkc = text.normalize('NFKC').trim().toLowerCase();
+  const stripped = nfkc
+    .replace(/^[\s■◆▼★☆◎□◇●○▶▷【】[\]()（）#・•◦‣▪▫\-*＊0-9.．:：、]+/, '')
+    .replace(/[\s　:：\-—_]+/g, '');
+  return stripped || nfkc;
+}
 
+function splitCommaThemeItems(rawLine: string): string[] {
+  const txt = String(rawLine || '').trim();
+  if (!txt || txt.includes('。')) return [];
+  if (!txt.includes(',') && !txt.includes('，')) return [];
+  const parts = txt
+    .split(/(?<!\d)[,，]|[,，](?!\d{3}(?:\D|$))/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length >= 2 ? parts : [];
+}
 
+export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
+  const text = String(rawTheme || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!text) return [];
+
+  const lines = text.split('\n');
+  const reHr = /^\s*[-=*_─━―]{3,}\s*$/;
+  const reBullet = /^\s*(?:[・•◦‣▪▫]|[-*＊]\s+|[①-⑳]\s*|[（(]\d{1,2}[)）]\s*)\s*(.+)$/;
+  const reIndentedNum = /^\s{2,}\d{1,2}[.．)）:：]\s*(.+)$/;
+  const reNumLine = /^\s*\d{1,2}[.．)）:：]\s*(.+)$/;
+  const reExplicitHeading =
+    /^\s*(?:[■◆▼★☆◎□◇●○▶▷]\s*\S|【[^】]{1,40}】|#{1,4}\s+\S|テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（([]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S*|[A-Za-zＡ-Ｚ]\s+[^\x00-\x7F])/;
+  const reLetteredOrNumberedHead =
+    /^\s*(?:[#■◆▼★☆◎□◇●○▶▷\s]*)(?:テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（([]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S|\d{1,2}[.．)）:：]\s*\S)/;
+  const reMetaHeading =
+    /(?:テーマ(?:選択|選定|一覧|方針)|(?:選択|選定|運用|投稿|作成)(?:の)?ルール|特に(?:重視|意識|強化)する(?:カテゴリー|カテゴリ|テーマ)|重点(?:カテゴリー|カテゴリ|テーマ)|注意事項|補足説明|カテゴリー一覧|カテゴリ一覧|発信テーマ一覧)/;
+
+  const nonEmpty = lines.map((ln) => {
+    const stripped = ln.trim();
+    if (!stripped || reHr.test(stripped)) return { stripped: '', indent: 0, isBlank: true };
+    const indent = ln.length - ln.replace(/^[ \t　]+/, '').length;
+    return { stripped, indent, isBlank: false };
+  });
+
+  const hasExplicitHeadings = nonEmpty.some(
+    (row) => !row.isBlank && reExplicitHeading.test(row.stripped) && !reBullet.test(row.stripped)
+  );
+
+  let groups: AiThemeGroup[] = [];
+  let curGroup: AiThemeGroup | null = null;
+  let inMetaSection = false;
+
+  for (let pos = 0; pos < nonEmpty.length; pos++) {
+    const { stripped: st, indent, isBlank } = nonEmpty[pos];
+    if (isBlank) continue;
+
+    let nextIsBullet = false;
+    for (let j = pos + 1; j < nonEmpty.length; j++) {
+      if (nonEmpty[j].isBlank) break;
+      if (
+        reBullet.test(nonEmpty[j].stripped) ||
+        reIndentedNum.test(nonEmpty[j].stripped) ||
+        (indent === 0 && nonEmpty[j].indent >= 2)
+      ) {
+        nextIsBullet = true;
+      }
+      break;
+    }
+
+    const mB = st.match(reBullet);
+    const mIndNum = st.match(reIndentedNum);
+    const mNum = st.match(reNumLine);
+    const isExpHead = reExplicitHeading.test(st) && !mB;
+
+    if (!mB && st.length <= 40 && reMetaHeading.test(st) && !reLetteredOrNumberedHead.test(st)) {
+      inMetaSection = true;
+      curGroup = null;
+      continue;
+    }
+
+    if (inMetaSection) {
+      if (groups.length >= 2) continue;
+      if (isExpHead || (!mB && !mIndNum && nextIsBullet)) {
+        inMetaSection = false;
+      } else {
+        continue;
+      }
+    }
+
+    if (isExpHead) {
+      curGroup = { title: st, key: normalizeAiThemeKey(st), items: [] };
+      groups.push(curGroup);
+      continue;
+    }
+
+    if (!mB && !mIndNum && nextIsBullet) {
+      curGroup = { title: st, key: normalizeAiThemeKey(st), items: [] };
+      groups.push(curGroup);
+      continue;
+    }
+
+    if (mB) {
+      const itemTxt = mB[1].trim();
+      if (!curGroup) {
+        curGroup = { title: '', key: '__flat__', items: [] };
+        groups.push(curGroup);
+      }
+      if (itemTxt) curGroup.items.push(itemTxt);
+      continue;
+    }
+
+    if (mIndNum) {
+      const itemTxt = mIndNum[1].trim();
+      if (!curGroup) {
+        curGroup = { title: '', key: '__flat__', items: [] };
+        groups.push(curGroup);
+      }
+      if (itemTxt) curGroup.items.push(itemTxt);
+      continue;
+    }
+
+    if (mNum && hasExplicitHeadings && curGroup) {
+      const itemTxt = mNum[1].trim();
+      if (itemTxt) curGroup.items.push(itemTxt);
+      continue;
+    }
+
+    if (mNum && !hasExplicitHeadings) {
+      const itemTxt = mNum[1].trim();
+      if (!curGroup) {
+        curGroup = { title: '', key: '__flat__', items: [] };
+        groups.push(curGroup);
+      }
+      if (itemTxt) curGroup.items.push(itemTxt);
+      continue;
+    }
+
+    if (indent >= 1 && curGroup) {
+      const cItems = splitCommaThemeItems(st);
+      if (cItems.length > 0) curGroup.items.push(...cItems);
+      else curGroup.items.push(st);
+      continue;
+    }
+
+    if (curGroup && curGroup.title) {
+      const cItems = splitCommaThemeItems(st);
+      if (cItems.length > 0) curGroup.items.push(...cItems);
+      else curGroup.items.push(st);
+      continue;
+    }
+  }
+
+  const itemGroups = groups.filter((g) => g.items.length > 0);
+  if (itemGroups.length >= 2) {
+    const hasH2 = itemGroups.some((g) => /^#{2,}\s/.test(g.title));
+    groups = groups.filter((g) => {
+      if (g.items.length === 0) {
+        if (hasH2 && /^#\s/.test(g.title)) return false;
+        if (/(?:一覧|全\d+|カテゴリー|カテゴリ)/.test(g.title)) return false;
+      }
+      return true;
+    });
+  }
+
+  if (groups.length >= 2) return groups;
+  if (groups.length === 1 && groups[0].items.length >= 2) return groups;
+
+  const flatCommaItems: string[] = [];
+  for (const row of nonEmpty) {
+    if (row.isBlank) continue;
+    const cItems = splitCommaThemeItems(row.stripped);
+    if (cItems.length > 0) flatCommaItems.push(...cItems);
+  }
+  if (flatCommaItems.length >= 2) {
+    return [{ title: '', key: '__flat__', items: flatCommaItems }];
+  }
+
+  return [];
+}
+
+export function formatFirstAutoThemePreview(groups: AiThemeGroup[]): string {
+  if (!groups.length) return '';
+  const g = groups[0];
+  if (g.items.length > 0) {
+    return g.title ? `${g.title}\n・${g.items[0]}` : `・${g.items[0]}`;
+  }
+  return g.title;
+}

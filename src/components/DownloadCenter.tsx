@@ -179,13 +179,13 @@ export const DownloadCenter: React.FC<DownloadCenterProps> = ({ accounts = [] })
       if (accounts && accounts.length > 0) {
         await exportAccountsConfigWorkbook(accounts);
       } else {
-        downloadExcelFile('/download/アカウント情報.xlsx', 'アカウント情報.xlsx');
+        downloadExcelFile('/data/アカウント情報.xlsx', 'アカウント情報.xlsx');
       }
       setDownloadSuccess('アカウント情報.xlsx (カラー書式・sessionid・プロファイル連携版) のダウンロードを開始しました！');
       setTimeout(() => setDownloadSuccess(null), 4000);
     } catch (err: any) {
       console.error(err);
-      downloadExcelFile('/download/アカウント情報.xlsx', 'アカウント情報.xlsx');
+      downloadExcelFile('/data/アカウント情報.xlsx', 'アカウント情報.xlsx');
     }
   };
 
@@ -238,6 +238,15 @@ export const DownloadCenter: React.FC<DownloadCenterProps> = ({ accounts = [] })
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <a
+              href="/download/ThreadsAutoPoster_Windows_Package.zip"
+              download="ThreadsAutoPoster_Windows_Package.zip"
+              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white font-bold rounded-xl shadow-lg text-xs cursor-pointer transition-all active:scale-95"
+            >
+              <Download className="w-4 h-4" />
+              <span>📦 Windows版 フルパッケージ一式 ZIP</span>
+            </a>
+
             <button
               onClick={downloadUpdateOnlyZipDirectly}
               className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl shadow-lg text-xs cursor-pointer transition-all active:scale-95"
@@ -468,7 +477,7 @@ export const DownloadCenter: React.FC<DownloadCenterProps> = ({ accounts = [] })
             </div>
             <div className="flex justify-end pt-2 border-t border-zinc-800/80">
               <a
-                href="/download/sll15802.xlsx"
+                href="/data/sll15802.xlsx"
                 download="sll15802.xlsx"
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded-lg text-xs"
               >

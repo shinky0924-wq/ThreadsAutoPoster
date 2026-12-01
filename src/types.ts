@@ -42,16 +42,20 @@ export type AiEngineId =
   | 'chrome_builtin';
 
 export interface AiPromptSections {
-  character: string; // キャラ設定
-  target: string; // ターゲット層
-  usp: string; // 自店の強み・アピールポイント（USP）
-  theme: string; // 投稿テーマ（切り口）
-  cta: string; // 具体的なCTA（行動喚起）
-  toneRule: string; // 口調・文体ルール
-  prompt: string; // プロンプト
-  samples: string; // お手本サンプル
-  ngRules: string; // NGルール
-  outputRule: string; // 出力ルール
+  intro: string; // 00 導入文（固定プロンプト）
+  role: string; // 01 あなたの役割
+  character: string; // 02 キャラ設定
+  target: string; // 03 ターゲット層
+  purpose: string; // 04 ポストの目的
+  knowledgeDb: string; // 05 アカウント知識DB
+  theme: string; // 06 投稿テーマ（切り口）
+  cta: string; // 07 具体的なCTA（行動喚起）
+  toneRule: string; // 08 口調・文体ルール
+  postConditions: string; // 09 今回のポスト条件・依頼内容
+  creationInstruction: string; // 10 ポスト作成指示
+  selectionPolicy: string; // 11 作成方針（自動選定）
+  ngRules: string; // 12 NGルール
+  outputRule: string; // 13 出力ルール
 }
 
 export interface AiPostConfig {
@@ -65,7 +69,7 @@ export interface AiPostConfig {
   fallbackCandidates: string; // AIフォールバック候補(空欄=自動切替 / off=切替なし / カンマ区切り複数指定可)
   aiWindowSync: boolean; // AI専用ウィンドウ連携(1=ON/0=OFF)
   apiKeyOrUrl: string; // AI APIキー / 接続URL (カンマ区切り・engine:key形式可)
-  promptSections?: AiPromptSections; // 10項目構造化プロンプト (【】付送信)
+  promptSections?: AiPromptSections; // 14項目構造化プロンプト (00〜13 / AI送信順)
   promptTemplate?: string; // 指示プロンプト
   topic?: string; // デフォルトトピック
   deleteAfter?: string; // 削除時間 (ランダム自動削除)
