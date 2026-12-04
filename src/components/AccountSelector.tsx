@@ -13,8 +13,11 @@ import {
   ShieldAlert, 
   Power, 
   RefreshCw,
-  Smartphone
+  Smartphone,
+  Trash2
 } from 'lucide-react';
+import { createDefaultAutoDeleteConfig, formatAutoDeleteRuleSpec, formatAutoDeleteSummaryText, normalizeAutoDeleteRule } from '../utils/spintax';
+import { AccountAutoDeleteConfig, AutoDeleteRuleConfig, AutoDeleteTimeUnit } from '../types';
 
 interface AccountSelectorProps {
   accounts: AccountInfo[];
@@ -23,6 +26,7 @@ interface AccountSelectorProps {
   onUpdateAccount: (updated: AccountInfo) => void;
   onAddAccount: (newAcc: AccountInfo) => void;
   onSimulateCheckpoint?: (accId: string) => void;
+  onApplyAutoDeleteToAll?: (cfg: AccountAutoDeleteConfig) => void;
 }
 
 export const AccountSelector: React.FC<AccountSelectorProps> = ({
@@ -32,10 +36,15 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
   onUpdateAccount,
   onAddAccount,
   onSimulateCheckpoint,
+  onApplyAutoDeleteToAll,
 }) => {
   const currentAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0];
   const [isEditingSettings, setIsEditingSettings] = useState(false);
+  const [isEditingAutoDelete, setIsEditingAutoDelete] = useState(false);
   const [tempAccount, setTempAccount] = useState<AccountInfo>(currentAccount);
+  const [tempAutoDelete, setTempAutoDelete] = useState<AccountAutoDeleteConfig>(() =>
+    createDefaultAutoDeleteConfig(currentAccount?.autoDeleteConfig)
+  );
   const [isAddingAccount, setIsAddingAccount] = useState(false);
   const [newAccountId, setNewAccountId] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -47,13 +56,41 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
   React.useEffect(() => {
     if (currentAccount) {
       setTempAccount(currentAccount);
+      setTempAutoDelete(createDefaultAutoDeleteConfig(currentAccount.autoDeleteConfig));
       setIsEditingSettings(false);
+      setIsEditingAutoDelete(false);
     }
   }, [selectedAccountId, currentAccount]);
 
   const handleSaveSettings = () => {
     onUpdateAccount(tempAccount);
     setIsEditingSettings(false);
+  };
+
+  const handleSaveAutoDelete = () => {
+    const normalized: AccountAutoDeleteConfig = {
+      fixed: normalizeAutoDeleteRule(tempAutoDelete.fixed),
+      ai: normalizeAutoDeleteRule(tempAutoDelete.ai),
+    };
+    onUpdateAccount({
+      ...currentAccount,
+      autoDeleteConfig: normalized,
+    });
+    setIsEditingAutoDelete(false);
+  };
+
+  const updateRuleField = <K extends keyof AutoDeleteRuleConfig>(
+    kind: 'fixed' | 'ai',
+    field: K,
+    value: AutoDeleteRuleConfig[K]
+  ) => {
+    setTempAutoDelete((prev) => ({
+      ...prev,
+      [kind]: {
+        ...prev[kind],
+        [field]: value,
+      },
+    }));
   };
 
   const handleToggleAccountEnabled = () => {
@@ -164,8 +201,31 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
 
           <button
             onClick={() => {
+              setTempAutoDelete(createDefaultAutoDeleteConfig(currentAccount.autoDeleteConfig));
+              setIsEditingAutoDelete(!isEditingAutoDelete);
+              if (isEditingSettings) setIsEditingSettings(false);
+            }}
+            className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md border font-semibold transition-all cursor-pointer ${
+              currentAccount.autoDeleteConfig?.fixed?.enabled || currentAccount.autoDeleteConfig?.ai?.enabled
+                ? 'bg-rose-950/70 hover:bg-rose-900/80 text-rose-200 border-rose-700'
+                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-zinc-700'
+            }`}
+            title={`@${currentAccount.id} の固定・AIポスト自動削除設定`}
+          >
+            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+            <span>自動削除 (固定/AI)</span>
+            <span className="text-[10px] px-1 rounded bg-black/30 font-mono">
+              {currentAccount.autoDeleteConfig?.fixed?.enabled || currentAccount.autoDeleteConfig?.ai?.enabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
               if (isEditingSettings) handleSaveSettings();
-              else setIsEditingSettings(true);
+              else {
+                setIsEditingAutoDelete(false);
+                setIsEditingSettings(true);
+              }
             }}
             className="flex items-center gap-1.5 text-xs px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 rounded-md cursor-pointer"
           >
@@ -183,6 +243,150 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Inline Auto-Delete Settings Panel (Fixed & AI from Selected Account Name) */}
+      {isEditingAutoDelete && (
+        <div className="bg-zinc-950 p-3.5 rounded-xl border border-rose-800/70 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+            <div className="font-bold text-white flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-rose-400" />
+              <span>@{currentAccount.id} の自動削除設定（固定・AI 共通管理 / 「自動削除設定」シート同期）</span>
+            </div>
+            <span className="text-[11px] text-zinc-400">
+              ※ 固定ポストは各行「削除時間」空欄時に適用／AIポストはAI投稿完了後に自動予約
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-zinc-800">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="text-[11px] text-white font-bold">
+                  <th className="py-2 px-2.5 bg-[#2C4454] border border-zinc-800">自動削除アクション</th>
+                  <th className="py-2 px-2.5 bg-[#2C4454] border border-zinc-800">対象説明</th>
+                  <th className="py-2 px-2.5 bg-[#A61C3C] border border-zinc-800 text-center">自動削除(1=ON/0=OFF)</th>
+                  <th className="py-2 px-2.5 bg-[#0F766E] border border-zinc-800 text-center">削除までの最小時間</th>
+                  <th className="py-2 px-2.5 bg-[#0F766E] border border-zinc-800 text-center">削除までの最大時間</th>
+                  <th className="py-2 px-2.5 bg-[#0369A1] border border-zinc-800 text-center">1回の最大削除件数(0=全件)</th>
+                  <th className="py-2 px-2.5 bg-[#B45309] border border-zinc-800 text-center">時間単位(分/秒/時間)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(
+                  [
+                    {
+                      kind: 'fixed' as const,
+                      action: '固定ポスト自動削除',
+                      desc: '固定ポスト（基本・各テーマシート）投稿後の自動削除（※各行「削除時間」空欄時に適用）',
+                    },
+                    {
+                      kind: 'ai' as const,
+                      action: 'AIポスト自動削除',
+                      desc: 'AIポスト投稿後の自動削除（1=ONでAI生成投稿を自動削除）',
+                    },
+                  ]
+                ).map(({ kind, action, desc }) => {
+                  const r = tempAutoDelete[kind];
+                  return (
+                    <tr key={kind} className="bg-zinc-900/60">
+                      <td className="py-2 px-2.5 border border-zinc-800 font-bold text-white whitespace-nowrap">{action}</td>
+                      <td className="py-2 px-2.5 border border-zinc-800 text-zinc-400 text-[11px]">{desc}</td>
+                      <td className="py-2 px-2 border border-zinc-800 text-center">
+                        <button
+                          type="button"
+                          onClick={() => updateRuleField(kind, 'enabled', !r.enabled)}
+                          className={`px-2.5 py-1 rounded font-mono font-bold text-[11px] border cursor-pointer ${
+                            r.enabled
+                              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                              : 'bg-rose-950/70 text-rose-300 border-rose-800'
+                          }`}
+                        >
+                          {r.enabled ? '1 (ON)' : '0 (OFF)'}
+                        </button>
+                      </td>
+                      <td className="py-2 px-2 border border-zinc-800 text-center">
+                        <input
+                          type="number"
+                          min={1}
+                          value={r.minTime}
+                          onChange={(e) => updateRuleField(kind, 'minTime', Math.max(1, Number(e.target.value) || 1))}
+                          className="w-20 bg-zinc-950 border border-zinc-700 text-center text-teal-300 font-mono font-bold px-2 py-1 rounded focus:outline-none focus:border-teal-500"
+                        />
+                      </td>
+                      <td className="py-2 px-2 border border-zinc-800 text-center">
+                        <input
+                          type="number"
+                          min={1}
+                          value={r.maxTime}
+                          onChange={(e) => updateRuleField(kind, 'maxTime', Math.max(1, Number(e.target.value) || 1))}
+                          className="w-20 bg-zinc-950 border border-zinc-700 text-center text-teal-300 font-mono font-bold px-2 py-1 rounded focus:outline-none focus:border-teal-500"
+                        />
+                      </td>
+                      <td className="py-2 px-2 border border-zinc-800 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          value={r.maxCountPerRun}
+                          onChange={(e) => updateRuleField(kind, 'maxCountPerRun', Math.max(0, Number(e.target.value) || 0))}
+                          className="w-20 bg-zinc-950 border border-zinc-700 text-center text-sky-300 font-mono font-bold px-2 py-1 rounded focus:outline-none focus:border-sky-500"
+                        />
+                      </td>
+                      <td className="py-2 px-2 border border-zinc-800 text-center">
+                        <select
+                          value={r.unit}
+                          onChange={(e) => updateRuleField(kind, 'unit', e.target.value as AutoDeleteTimeUnit)}
+                          className="bg-zinc-950 border border-zinc-700 text-amber-300 font-bold px-2 py-1 rounded focus:outline-none focus:border-amber-500"
+                        >
+                          <option value="分">分</option>
+                          <option value="秒">秒</option>
+                          <option value="時間">時間</option>
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="text-[11px] text-zinc-400">
+              プレビュー: 固定={tempAutoDelete.fixed.enabled ? formatAutoDeleteRuleSpec(tempAutoDelete.fixed) : 'OFF'} / AI={tempAutoDelete.ai.enabled ? formatAutoDeleteRuleSpec(tempAutoDelete.ai) : 'OFF'}
+            </div>
+            <div className="flex items-center gap-2">
+              {onApplyAutoDeleteToAll && accounts.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const normalized: AccountAutoDeleteConfig = {
+                      fixed: normalizeAutoDeleteRule(tempAutoDelete.fixed),
+                      ai: normalizeAutoDeleteRule(tempAutoDelete.ai),
+                    };
+                    onApplyAutoDeleteToAll(normalized);
+                    setIsEditingAutoDelete(false);
+                  }}
+                  className="px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded cursor-pointer"
+                >
+                  全アカウントへ一括適用
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsEditingAutoDelete(false)}
+                className="px-3 py-1.5 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                キャンセル
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAutoDelete}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-semibold rounded cursor-pointer"
+              >
+                @{currentAccount.id} に保存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Checkpoint Warning Banner (Shown if account is stopped due to phone verification) */}
       {!isEnabled && (
@@ -483,7 +687,31 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
             </div>
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {!isEditingSettings && !isEditingAutoDelete && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800/80 text-[11px]">
+          <div className="flex items-center gap-2 text-zinc-300">
+            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span className="font-semibold text-zinc-200">@{currentAccount.id} 自動削除設定:</span>
+            <span className="font-mono text-rose-300">
+              {formatAutoDeleteSummaryText(currentAccount.autoDeleteConfig)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTempAutoDelete(createDefaultAutoDeleteConfig(currentAccount.autoDeleteConfig));
+              setIsEditingAutoDelete(true);
+            }}
+            className="text-rose-300 hover:text-rose-200 underline cursor-pointer"
+          >
+            固定・AI削除設定を変更
+          </button>
+        </div>
+      )}
+
+      {isEditingSettings && (
         /* Edit Settings Panel */
         <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-700 space-y-3 text-xs">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

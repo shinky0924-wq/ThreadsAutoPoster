@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { AccountInfo, AccountDesignProfile, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
+import { AccountInfo, AccountDesignProfile, AccountAutoDeleteConfig, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
 import { initialAccounts, initialPosts, initialDailySlots, initialSettings } from './data/initialData';
 import { Header } from './components/Header';
 import { AccountSelector } from './components/AccountSelector';
@@ -14,7 +14,7 @@ import { ThreadsPreview } from './components/ThreadsPreview';
 import { ConsoleLogs } from './components/ConsoleLogs';
 import { SessionModal } from './components/SessionModal';
 import { exportAccountWorkbook, exportAccountsConfigWorkbook, parseExcelFile } from './utils/excelUtils';
-import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates } from './utils/spintax';
+import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates, formatAutoDeleteRuleSpec, formatAutoDeleteSummaryText } from './utils/spintax';
 import { DownloadCenter } from './components/DownloadCenter';
 import { GeneratorStudio } from './components/GeneratorStudio';
 import { AiPostStudio } from './components/AiPostStudio';
@@ -256,17 +256,22 @@ export default function App() {
       ),
     }));
 
-    addLog('SUCCESS', `[${acc.id}] 🎉 Post #${targetPost.id} 投稿完了！Excel行を自動同期しました。`);
+    addLog('SUCCESS', `[${acc.id}] 🎉 Post #${targetPost.id} 投稿完了！ (投稿時間: ${finishTime} / Excel行を自動同期)`);
 
-    const parsedDel = parseDeleteDelaySpec(targetPost.deleteAfter);
+    const rawRowDel = String(targetPost.deleteAfter || '').trim();
+    const isRowOptOut = ['0', 'なし', '無し', '削除しない', '残す', 'off', 'no', 'false', '-', 'ー'].includes(rawRowDel.toLowerCase());
+    const effDelStr = isRowOptOut
+      ? ''
+      : (rawRowDel && parseDeleteDelaySpec(rawRowDel) ? rawRowDel : formatAutoDeleteRuleSpec(acc.autoDeleteConfig?.fixed));
+    const parsedDel = parseDeleteDelaySpec(effDelStr);
     if (parsedDel) {
       const delaySec =
         Math.floor(Math.random() * (parsedDel.maxSec - parsedDel.minSec + 1)) + parsedDel.minSec;
       const etaDate = new Date(Date.now() + delaySec * 1000);
-      const etaStr = etaDate.toLocaleTimeString('ja-JP');
+      const etaStr = etaDate.toLocaleString('ja-JP');
       addLog(
         'INFO',
-        `[${acc.id}] 🗑️ Post #${targetPost.id} の自動削除を予約: ${formatDurationJp(delaySec)}後 (${etaStr} 予定 / 設定値: ${parsedDel.label})`
+        `[${acc.id}] 🗑️ Post #${targetPost.id} の自動削除を予約 (投稿時間: ${finishTime} / 削除予定時間: ${etaStr} [${formatDurationJp(delaySec)}後] / 設定値: ${parsedDel.label})`
       );
       const simMs =
         settings.speedMode === 'real'
@@ -276,13 +281,16 @@ export default function App() {
             : 1500;
       const accIdCapture = acc.id;
       const postIdCapture = targetPost.id;
+      const postedAtCapture = finishTime;
       const tid = window.setTimeout(() => {
-        const delTs = new Date().toLocaleTimeString('ja-JP');
+        const nowDel = new Date();
+        const delTs = nowDel.toLocaleTimeString('ja-JP');
+        const delFullTs = nowDel.toLocaleString('ja-JP');
         setAccountPosts((prev) => ({
           ...prev,
           [accIdCapture]: (prev[accIdCapture] || []).map((p) => {
             if (p.id !== postIdCapture || p.status !== '投稿完了') return p;
-            const prevCompleted = p.completedAt || finishTime;
+            const prevCompleted = p.completedAt || postedAtCapture;
             return {
               ...p,
               status: '投稿完了(削除済)',
@@ -290,7 +298,7 @@ export default function App() {
             };
           }),
         }));
-        addLog('SUCCESS', `[${accIdCapture}] 🗑️ Post #${postIdCapture} を設定タイマー到達により自動削除しました！`);
+        addLog('SUCCESS', `[${accIdCapture}] 🗑️ Post #${postIdCapture} を自動削除しました！ (投稿時間: ${postedAtCapture} / 削除時間: ${delFullTs})`);
       }, simMs);
       deleteTimersRef.current.push(tid);
     }
@@ -544,6 +552,7 @@ export default function App() {
               ...(existing?.design ? { design: existing.design } : {}),
               ...(existing?.aiPostConfig ? { aiPostConfig: existing.aiPostConfig } : {}),
               ...(existing?.aiPostHistory ? { aiPostHistory: existing.aiPostHistory } : {}),
+              ...(existing?.autoDeleteConfig ? { autoDeleteConfig: existing.autoDeleteConfig } : {}),
             };
           });
           setSelectedAccountId(merged[0].id);
@@ -578,6 +587,20 @@ export default function App() {
         addLog(
           'SUCCESS',
           `🤖 [@${currentAccount.id}] 『AIポスト』シート設定を読み込みました（エンジン: ${parsed.aiPostConfig?.engine || 'duckai'} / 履歴・指示: ${(parsed.aiPostHistory || []).length}件）`
+        );
+      }
+
+      if (parsed.autoDeleteConfig) {
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === currentAccount.id
+              ? { ...acc, autoDeleteConfig: parsed.autoDeleteConfig }
+              : acc
+          )
+        );
+        addLog(
+          'SUCCESS',
+          `🗑️ [@${currentAccount.id}] 『自動削除設定』を読み込みました（${formatAutoDeleteSummaryText(parsed.autoDeleteConfig)}）`
         );
       }
 
@@ -788,6 +811,10 @@ export default function App() {
             addLog('SUCCESS', `新規アカウント @${newAcc.id} を追加しました。`);
           }}
           onSimulateCheckpoint={handleSimulateCheckpoint}
+          onApplyAutoDeleteToAll={(cfg: AccountAutoDeleteConfig) => {
+            setAccounts((prev) => prev.map((a) => ({ ...a, autoDeleteConfig: cfg })));
+            addLog('SUCCESS', `全アカウントに自動削除設定（${formatAutoDeleteSummaryText(cfg)}）を一括適用しました。`);
+          }}
         />
 
         {/* 6 Key BAN Prevention Master Switches */}
@@ -1036,6 +1063,7 @@ export default function App() {
                       <th className="py-2.5 px-3">Chromeプロファイル (自動生成)</th>
                       <th className="py-2.5 px-3">sessionid (セッションCookie)</th>
                       <th className="py-2.5 px-3">待機間隔</th>
+                      <th className="py-2.5 px-3">自動削除設定 (固定 / AI)</th>
                       <th className="py-2.5 px-3">未投稿 / 総数</th>
                       <th className="py-2.5 px-3 text-right">Excel出力</th>
                     </tr>
@@ -1095,6 +1123,17 @@ export default function App() {
                           </td>
                           <td className="py-2.5 px-3 text-zinc-300">
                             {acc.minIntervalMinutes}〜{acc.maxIntervalMinutes}分
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px]">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                                acc.autoDeleteConfig?.fixed?.enabled || acc.autoDeleteConfig?.ai?.enabled
+                                  ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                                  : 'bg-zinc-950 border-zinc-800 text-zinc-500'
+                              }`}
+                            >
+                              {formatAutoDeleteSummaryText(acc.autoDeleteConfig)}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-sky-400">{unposted}</span> / {pList.length}

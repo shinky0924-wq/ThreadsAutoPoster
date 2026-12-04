@@ -22,12 +22,13 @@ export interface AccountDesignProfile {
 }
 
 export type AiEngineId =
+  | 'pollinations'
+  | 'plai'
   | 'groq'
   | 'gemini'
   | 'duckai'
   | 'venice'
   | 'deepai'
-  | 'talkai'
   | 'chatgpt'
   | 'qwen'
   | 'mistral'
@@ -64,7 +65,7 @@ export interface AiPostConfig {
   weekdays: string; // 曜日 (例: 毎日)
   intervalStr: string; // ポスト間隔 (例: 120〜360分)
   memo: string; // メモ (AI生成方針・キャラ設定・補足メモ)
-  engine: string; // AIエンジン (単体 または カンマ区切りで複数指定可 例: duckai, talkai, deepai)
+  engine: string; // AIエンジン (単体 または カンマ区切りで複数指定可 例: pollinations, plai, duckai)
   modelName: string; // AIモデル名(空欄=既定モデル自動 / カンマ区切り・engine:model形式可)
   fallbackCandidates: string; // AIフォールバック候補(空欄=自動切替 / off=切替なし / カンマ区切り複数指定可)
   aiWindowSync: boolean; // AI専用ウィンドウ連携(1=ON/0=OFF)
@@ -87,6 +88,21 @@ export interface AiPostHistoryItem {
   errorMessage?: string;
 }
 
+export type AutoDeleteTimeUnit = '分' | '秒' | '時間';
+
+export interface AutoDeleteRuleConfig {
+  enabled: boolean;
+  minTime: number;
+  maxTime: number;
+  maxCountPerRun: number; // 0 = 全件
+  unit: AutoDeleteTimeUnit;
+}
+
+export interface AccountAutoDeleteConfig {
+  fixed: AutoDeleteRuleConfig;
+  ai: AutoDeleteRuleConfig;
+}
+
 export interface AccountInfo {
   id: string;
   authToken: string;
@@ -106,6 +122,7 @@ export interface AccountInfo {
   design?: AccountDesignProfile; // アカウント別の自動生成用設計データ
   aiPostConfig?: AiPostConfig; // 固定ポストとは完全別枠のAIポスト設定
   aiPostHistory?: AiPostHistoryItem[]; // AIポスト指示・生成履歴
+  autoDeleteConfig?: AccountAutoDeleteConfig; // アカウント別 自動削除設定 (固定 / AI)
 }
 
 export interface PostItem {

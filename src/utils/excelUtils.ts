@@ -1,10 +1,23 @@
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
-import { AccountInfo, AccountDesignProfile, PostItem, DailyGreetingSlot, AiPostConfig, AiPostHistoryItem, AiPromptSections } from '../types';
+import {
+  AccountInfo,
+  AccountDesignProfile,
+  AccountAutoDeleteConfig,
+  AutoDeleteRuleConfig,
+  PostItem,
+  DailyGreetingSlot,
+  AiPostConfig,
+  AiPostHistoryItem,
+  AiPromptSections,
+} from '../types';
 import {
   extractUserIdFromToken,
   createDefaultAiPostConfig,
   createDefaultAiPromptSections,
+  createDefaultAutoDeleteConfig,
+  normalizeAutoDeleteRule,
+  normalizeAutoDeleteUnit,
   AI_ENGINES_META,
   AI_PROMPT_SECTION_META,
   normalizeAiEngineList,
@@ -75,11 +88,25 @@ function isAiPostSheetName(sname: string): boolean {
   return compact === 'aiポスト' || compact === 'aipost' || compact === 'aiposts' || compact === 'ai投稿' || compact === 'ai自動投稿';
 }
 
+function isAutoDeleteSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
+  if (!compact) return false;
+  return (
+    ['自動削除設定', '自動削除', 'autodelete', 'autodeletesetting', 'autodeletesettings', '削除設定'].includes(compact) ||
+    compact.includes('自動削除設定') ||
+    compact.includes('autodelete')
+  );
+}
+
 function isSystemSheetName(sname: string, rawRows?: any[][]): boolean {
   const s = String(sname || '').trim();
   const sl = s.toLowerCase();
   if (!s) return true;
   if (isAiPostSheetName(s)) return true;
+  if (isAutoDeleteSheetName(s)) return true;
+  if (rawRows && rawRows.slice(0, 5).some((row) => (row || []).some((c) => String(c ?? '').includes('自動削除アクション')))) {
+    return true;
+  }
   if (['設定', 'config', 'setting', '基本設定', 'テーマ設定', 'themesetting', 'themeconfig'].some((k) => sl.includes(k))) return true;
   if (isDailyGreetingSheet(s, rawRows)) return true;
   if (s.includes('設計')) return true;
@@ -378,7 +405,122 @@ export async function buildStyledAccountWorkbook(
   });
   populateAiPostWorksheet(aiWs, account.aiPostConfig, account.aiPostHistory);
 
+  // 3. 自動削除設定シート（固定・AI双方のアカウント別自動削除ルール）
+  const delWs = wb.addWorksheet('自動削除設定', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+  });
+  populateAutoDeleteWorksheet(delWs, account.autoDeleteConfig);
+
   return wb;
+}
+
+export function populateAutoDeleteWorksheet(
+  ws: ExcelJS.Worksheet,
+  rawConfig?: Partial<AccountAutoDeleteConfig>
+): void {
+  const cfg = createDefaultAutoDeleteConfig(rawConfig);
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [
+    { width: 24 },
+    { width: 54 },
+    { width: 22 },
+    { width: 18 },
+    { width: 18 },
+    { width: 24 },
+    { width: 20 },
+  ];
+
+  const headers = [
+    '自動削除アクション',
+    '対象説明',
+    '自動削除(1=ON/0=OFF)',
+    '削除までの最小時間',
+    '削除までの最大時間',
+    '1回の最大削除件数(0=全件)',
+    '時間単位(分/秒/時間)',
+  ];
+  const hdrFills = [
+    solidFill('FF2C4454'),
+    solidFill('FF2C4454'),
+    solidFill('FFA61C3C'),
+    solidFill('FF0F766E'),
+    solidFill('FF0F766E'),
+    solidFill('FF0369A1'),
+    solidFill('FFB45309'),
+  ];
+  const hdrBorder = thinBorder('FF1E293B');
+  const dataBorder = thinBorder('FFCBD5E1');
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const actionFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+  const descFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF334155' } };
+  const onFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF166534' } };
+  const offFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF991B1B' } };
+  const numFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F766E' } };
+  const unitFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF92400E' } };
+
+  const r1 = ws.getRow(1);
+  r1.height = 30;
+  headers.forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = hdrFills[idx];
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  const rowsData: Array<{ action: string; desc: string; rule: AutoDeleteRuleConfig }> = [
+    {
+      action: '固定ポスト自動削除',
+      desc: '固定ポスト（基本・各テーマシート）投稿後の自動削除（※各行「削除時間」空欄時に適用）',
+      rule: cfg.fixed,
+    },
+    {
+      action: 'AIポスト自動削除',
+      desc: 'AIポスト投稿後の自動削除（1=ONでAI生成投稿を自動削除）',
+      rule: cfg.ai,
+    },
+  ];
+
+  rowsData.forEach((item, idx) => {
+    const r = ws.getRow(idx + 2);
+    r.height = 34;
+    const vals: (string | number)[] = [
+      item.action,
+      item.desc,
+      item.rule.enabled ? 1 : 0,
+      item.rule.minTime,
+      item.rule.maxTime,
+      item.rule.maxCountPerRun,
+      item.rule.unit,
+    ];
+    vals.forEach((v, cIdx) => {
+      const cell = r.getCell(cIdx + 1);
+      cell.value = v;
+      cell.border = dataBorder;
+      if (cIdx === 0) {
+        cell.fill = solidFill('FFF1F5F9');
+        cell.font = actionFont;
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      } else if (cIdx === 1) {
+        cell.fill = solidFill('FFFFFFFF');
+        cell.font = descFont;
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      } else if (cIdx === 2) {
+        cell.fill = item.rule.enabled ? solidFill('FFDCFCE7') : solidFill('FFFEE2E2');
+        cell.font = item.rule.enabled ? onFont : offFont;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else if (cIdx >= 3 && cIdx <= 5) {
+        cell.fill = solidFill('FFF0FDFA');
+        cell.font = numFont;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else {
+        cell.fill = solidFill('FFFEF3C7');
+        cell.font = unitFont;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      }
+    });
+  });
 }
 
 export function populateAiPostWorksheet(
@@ -492,11 +634,11 @@ export function populateAiPostWorksheet(
     cell.border = topPurpleBorder;
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (lbl === 'AIエンジン') {
-      cell.note = `使用可能エンジン(18種):\n${AI_ENGINES_META.map((m) => m.id).join(' / ')}\n\n※カンマ「,」区切りで複数指定可（例: duckai, talkai, deepai）\n失敗時はログイン不要サイト優先で次のAIへ自動切替します。`;
+      cell.note = `使用可能エンジン(19種):\n${AI_ENGINES_META.map((m) => m.id).join(' / ')}\n\n※カンマ「,」区切りで複数指定可（例: duckai, gemini, venice）\n失敗時はログイン不要サイト優先で次のAIへ自動切替します。`;
     } else if (lbl.startsWith('AIモデル名')) {
       cell.note = '空欄時は選択エンジンの既定モデルを自動使用。\nカンマ「,」区切りで複数指定可（例: llama-3.3-70b-versatile, gemini-2.5-flash または groq:モデル名, gemini:モデル名）';
     } else if (lbl.startsWith('AIフォールバック候補')) {
-      cell.note = '空欄: 失敗時に他の利用可能エンジン(ログイン不要優先→全18種)へ自動切替\noff: 追加自動切替なし\nカンマ区切り指定可: 例 duckai, talkai, groq';
+      cell.note = '空欄: 失敗時に他の利用可能エンジン(ログイン不要優先→全19種)へ自動切替\noff: 追加自動切替なし\nカンマ区切り指定可: 例 duckai, gemini, venice';
     } else if (lbl.startsWith('AI専用ウィンドウ連携')) {
       cell.note = '1: 固定AI専用Window(chrome_profiles/_ai_window)を自動連携\n0: API/接続URLのみで実行 (ブラウザAIウィンドウは使わない)';
     } else if (lbl.startsWith('AI APIキー')) {
@@ -532,7 +674,7 @@ export function populateAiPostWorksheet(
     }
   });
 
-  // Row 5-6: 全18種エンジン＆カンマ複数指定 破線枠ガイド帯
+  // Row 5-6: 全19種エンジン＆カンマ複数指定 破線枠ガイド帯
   aiWs.mergeCells('A5:E5');
   aiWs.mergeCells('A6:E6');
   const ar5 = aiWs.getRow(5);
@@ -540,9 +682,9 @@ export function populateAiPostWorksheet(
   ar5.height = 24;
   ar6.height = 22;
   ar5.getCell(1).value =
-    '【ログイン不要(優先): duckai / talkai / deepai / venice】 ｜ 【API・要ログイン(14種): groq / gemini / chatgpt / grok / claude / copilot / perplexity / deepseek / qwen / mistral / openrouter / ollama / lmstudio / chrome_builtin】';
+    '【ログイン不要(優先7種): duckai / gemini / venice / plai / deepai / copilot / pollinations】 ｜ 【API・その他(13種): groq / gemini / chatgpt / grok / claude / perplexity / deepseek / qwen / mistral / openrouter / ollama / lmstudio / chrome_builtin】';
   ar6.getCell(1).value =
-    '【カンマ(,)複数指定・自動切替】例) エンジン: duckai, talkai, deepai ／ 失敗時はログイン不要サイト優先で自動切替（モデル・APIも「,」複数指定可）';
+    '【カンマ(,)複数指定・自動切替】例) エンジン: duckai, gemini, venice ／ 失敗時はログイン不要優先で自動切替（モデル・APIも「,」複数指定可）';
   for (let c = 1; c <= 5; c++) {
     const c5 = ar5.getCell(c);
     c5.fill = aiDashedFill;
@@ -882,6 +1024,7 @@ export async function parseExcelFile(
   settings?: Partial<AccountInfo>;
   aiPostConfig?: AiPostConfig;
   aiPostHistory?: AiPostHistoryItem[];
+  autoDeleteConfig?: AccountAutoDeleteConfig;
   fileName: string;
 }> {
   return new Promise((resolve, reject) => {
@@ -897,6 +1040,7 @@ export async function parseExcelFile(
           settings?: Partial<AccountInfo>;
           aiPostConfig?: AiPostConfig;
           aiPostHistory?: AiPostHistoryItem[];
+          autoDeleteConfig?: AccountAutoDeleteConfig;
           fileName: string;
         } = { fileName: file.name };
 
@@ -1126,35 +1270,85 @@ export async function parseExcelFile(
           const rawRows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
           if (rawRows.length >= 2) {
             const cfg = createDefaultAiPostConfig();
+            const isAiEnabledVal = (raw: any): boolean => {
+              if (typeof raw === 'boolean') return raw;
+              if (typeof raw === 'number') return raw >= 1;
+              const s = String(raw ?? '').normalize('NFKC').trim().toLowerCase().replace(/[\s　]+/g, '');
+              if (!s) return false;
+              if (['無効', '停止', 'off', 'オフ', '0', 'false', 'no', '×', '✕', 'なし', '無し', 'しない', '-', 'ー'].includes(s)) return false;
+              if (/^0(?:\.0+)?(?:\D|$)/.test(s)) return false;
+              return true;
+            };
             const applyHeaderPair = (hdrRow: any[], valRow: any[]) => {
-              hdrRow.slice(0, 10).forEach((rawLbl, idx) => {
-                const lbl = String(rawLbl ?? '').trim();
+              hdrRow.slice(0, 12).forEach((rawLbl, idx) => {
+                const lbl = String(rawLbl ?? '').normalize('NFKC').trim();
                 const v = valRow[idx] !== undefined && valRow[idx] !== null ? String(valRow[idx]).trim() : '';
                 if (!lbl) return;
-                if (lbl.includes('実行時間')) cfg.activeHours = v || '0:00-0:00';
-                else if (lbl.includes('曜日')) cfg.weekdays = v || '毎日';
-                else if (lbl.includes('間隔')) cfg.intervalStr = v || '120〜360分';
-                else if (lbl.includes('有効') || lbl.includes('状態')) cfg.enabled = !['無効', '停止', 'off', 'OFF', '0', 'false'].includes(v);
+                if ((lbl.includes('実行時間') || lbl.includes('時間帯')) && v) cfg.activeHours = v;
+                else if (lbl.includes('曜日') && v) cfg.weekdays = v;
+                else if (lbl.includes('間隔') && v) cfg.intervalStr = v;
+                else if (lbl.includes('有効') || lbl.includes('状態')) cfg.enabled = isAiEnabledVal(valRow[idx]);
                 else if (lbl.includes('メモ') || lbl.includes('備考')) cfg.memo = v;
-                else if (lbl.includes('AIエンジン') || lbl === 'エンジン') {
-                  cfg.engine = v ? normalizeAiEngineList(v) : 'duckai';
+                else if ((lbl.includes('AIエンジン') || lbl === 'エンジン' || lbl.toUpperCase() === 'AI') && v) {
+                  cfg.engine = normalizeAiEngineList(v);
                 } else if (lbl.includes('モデル')) cfg.modelName = v;
                 else if (lbl.includes('フォールバック')) cfg.fallbackCandidates = v;
-                else if (lbl.includes('ウィンドウ')) cfg.aiWindowSync = !['0', 'off', 'OFF', 'false', '無効', 'なし'].includes(v);
-                else if (lbl.includes('APIキー') || lbl.includes('接続URL') || lbl.includes('URL')) cfg.apiKeyOrUrl = v;
+                else if (lbl.includes('ウィンドウ') || lbl.toLowerCase().includes('window')) {
+                  const sSync = v.normalize('NFKC').trim().toLowerCase();
+                  cfg.aiWindowSync = !['0', 'off', 'オフ', 'false', '無効', 'なし', 'しない'].includes(sSync);
+                } else if (lbl.includes('APIキー') || lbl.includes('接続URL') || lbl.toUpperCase().includes('API') || lbl.toUpperCase().includes('URL') || lbl.includes('キー')) cfg.apiKeyOrUrl = v;
                 else if (lbl.includes('コミュニティ') || lbl.includes('トピック')) cfg.topic = v;
               });
             };
 
-            applyHeaderPair(rawRows[0] || [], rawRows[1] || []);
-            const row3Text = (rawRows[2] || []).map((c) => String(c ?? '')).join(' ');
-            const isTwoBlockTop = rawRows.length >= 4 && (row3Text.includes('AIエンジン') || row3Text.includes('AIモデル'));
-            if (isTwoBlockTop) {
-              applyHeaderPair(rawRows[2] || [], rawRows[3] || []);
+            let tblHdrIdx = -1;
+            for (let r = 2; r < Math.min(55, rawRows.length); r++) {
+              const rowArr = (rawRows[r] || []).map((c) => String(c ?? '').trim());
+              const rowStr = rowArr.join(' ');
+              if (rowStr.includes('生成されたポスト') || rowStr.includes('AI指示プロンプト・テーマ')) {
+                tblHdrIdx = r;
+                break;
+              }
             }
 
-            // 14項目構造化プロンプト (00 導入文 〜 13 出力ルール) + Row 7 コミュニティまたはトピック
-            const sections: AiPromptSections = createDefaultAiPromptSections();
+            let secHdrIdx = -1;
+            const topLimit = Math.min(rawRows.length - 1, tblHdrIdx !== -1 ? tblHdrIdx : 14, 14);
+            for (let r = 0; r < topLimit; r++) {
+              const rStr = (rawRows[r] || []).slice(0, 12).map((c) => String(c ?? '').normalize('NFKC').trim()).join(' ');
+              if (rStr.includes('プロンプト項目') || rStr.includes('生成されたポスト') || rStr.includes('AI指示プロンプト・テーマ')) {
+                if (rStr.includes('プロンプト項目')) secHdrIdx = r;
+                break;
+              }
+              if (['実行時間', '時間帯', '有効', '状態', 'AIエンジン', 'AIモデル', 'ウィンドウ'].some((k) => rStr.includes(k))) {
+                applyHeaderPair(rawRows[r] || [], rawRows[r + 1] || []);
+              }
+            }
+            if (secHdrIdx === -1) {
+              for (let r = 0; r < Math.min(45, rawRows.length); r++) {
+                const rStr = (rawRows[r] || []).map((c) => String(c ?? '').normalize('NFKC').trim()).join(' ');
+                if (rStr.includes('プロンプト項目')) {
+                  secHdrIdx = r;
+                  break;
+                }
+              }
+            }
+
+            let lblCol = 0;
+            let valCol = 1;
+            if (secHdrIdx !== -1) {
+              (rawRows[secHdrIdx] || []).forEach((c, ci) => {
+                const hs = String(c ?? '').normalize('NFKC').trim();
+                if (hs.includes('プロンプト項目')) lblCol = ci;
+                else if (hs.includes('設定内容') || hs.includes('AIへ送る') || hs.includes('内容')) valCol = ci;
+              });
+              if (valCol === lblCol) valCol = lblCol + 1;
+            }
+
+            // 14項目構造化プロンプト (00 導入文 〜 13 出力ルール) + コミュニティまたはトピック
+            const sections: AiPromptSections = {
+              intro: '', role: '', character: '', target: '', purpose: '', knowledgeDb: '', theme: '',
+              cta: '', toneRule: '', postConditions: '', creationInstruction: '', selectionPolicy: '', ngRules: '', outputRule: '',
+            };
             const labelToKey: Record<string, keyof AiPromptSections> = {
               '導入文': 'intro',
               '導入文（固定プロンプト）': 'intro',
@@ -1175,9 +1369,12 @@ export async function parseExcelFile(
               '自店の強み・アピールポイント(USP)': 'knowledgeDb',
               '投稿テーマ（切り口）': 'theme',
               '投稿テーマ(切り口)': 'theme',
+              '投稿テーマ': 'theme',
               '具体的なCTA（行動喚起）': 'cta',
               '具体的なCTA(行動喚起)': 'cta',
               '口調・文体ルール': 'toneRule',
+              '口調・文体': 'toneRule',
+              '文体ルール': 'toneRule',
               '今回のポスト条件・依頼内容': 'postConditions',
               '今回のポスト条件': 'postConditions',
               '依頼内容': 'postConditions',
@@ -1188,24 +1385,70 @@ export async function parseExcelFile(
               '作成方針': 'selectionPolicy',
               'NGルール': 'ngRules',
               '出力ルール': 'outputRule',
+              '出力形式': 'outputRule',
             };
+            const normLabelToKey: Record<string, keyof AiPromptSections> = {};
+            Object.entries(labelToKey).forEach(([k, v]) => {
+              normLabelToKey[k.normalize('NFKC').trim()] = v;
+            });
+            const lookupSectionKey = (raw: string): keyof AiPromptSections | undefined => {
+              const norm = raw.normalize('NFKC').trim();
+              const stripped = norm.replace(/^\d{1,2}[\s　.．:：\-]+/, '').trim();
+              return normLabelToKey[norm] || normLabelToKey[stripped];
+            };
+            const topicScanEnd = tblHdrIdx !== -1 ? tblHdrIdx : Math.min(45, rawRows.length);
+            for (let r = 0; r < topicScanEnd; r++) {
+              const rowTp = rawRows[r] || [];
+              const rowStrsTp = rowTp.slice(0, 6).map((c) => String(c ?? '').normalize('NFKC').trim());
+              const rowJoinTp = rowStrsTp.join(' ');
+              if (rowJoinTp.includes('生成されたポスト') || rowJoinTp.includes('AI指示プロンプト・テーマ') || rowJoinTp.includes('プロンプト項目')) {
+                continue;
+              }
+              for (let c = 0; c < rowStrsTp.length; c++) {
+                const cLbl = rowStrsTp[c];
+                if (!cLbl || cLbl.length > 24) continue;
+                if ((cLbl.includes('コミュニティ') || cLbl.includes('トピック')) && !['案内', 'ガイド', '例', '※'].some((ex) => cLbl.includes(ex))) {
+                  const vRight = c + 1 < rowTp.length && rowTp[c + 1] !== undefined && rowTp[c + 1] !== null ? String(rowTp[c + 1]).trim() : '';
+                  let vTxtTp = vRight;
+                  if (!vTxtTp && r + 1 < topicScanEnd) {
+                    const rowBelow = rawRows[r + 1] || [];
+                    const vb = c < rowBelow.length && rowBelow[c] !== undefined && rowBelow[c] !== null ? String(rowBelow[c]).trim() : '';
+                    if (vb && !vb.includes('プロンプト項目') && !vb.startsWith('(') && !vb.startsWith('（') && !vb.startsWith('※') && !vb.startsWith('Threads投稿時')) {
+                      vTxtTp = vb;
+                    }
+                  }
+                  if (vTxtTp && !vTxtTp.startsWith('Threads投稿時') && !vTxtTp.startsWith('※')) {
+                    cfg.topic = vTxtTp;
+                  }
+                  break;
+                }
+              }
+            }
+            const secScanStart = secHdrIdx !== -1 ? secHdrIdx + 1 : 4;
+            const secScanEnd = tblHdrIdx !== -1 ? tblHdrIdx : Math.min(45, rawRows.length);
             let foundSectionRows = false;
-            for (let r = 4; r < Math.min(34, rawRows.length); r++) {
+            for (let r = Math.min(secScanStart, rawRows.length); r < Math.min(secScanEnd, rawRows.length); r++) {
               const row = rawRows[r] || [];
               const rowJoined = row.map((c) => String(c ?? '').trim()).join(' ');
               if (rowJoined.includes('生成されたポスト') || rowJoined.includes('AI指示プロンプト・テーマ') || rowJoined.includes('プロンプト項目')) {
                 continue;
               }
-              const rawLbl = String(row[0] ?? '').trim();
-              if ((rawLbl.includes('コミュニティ') || rawLbl.includes('トピック')) && !rawLbl.includes('案内') && !rawLbl.includes('ガイド')) {
-                cfg.topic = row[1] !== undefined && row[1] !== null ? String(row[1]).trim() : '';
+              if (rowJoined.includes('ログイン不要(') || rowJoined.includes('カンマ(,)') || rowJoined.includes('実行時間') || rowJoined.includes('AIエンジン')) {
                 continue;
               }
-              const kLbl = rawLbl.replace(/^\d{1,2}[\s　.．:：\-]+/, '').trim();
-              const secKey = labelToKey[rawLbl] || labelToKey[kLbl];
+              const rawLbl = String((lblCol < row.length ? row[lblCol] : row[0]) ?? '').trim();
+              if (!rawLbl) continue;
+              const rawValCell = row[valCol] !== undefined && row[valCol] !== null ? row[valCol] : row[valCol + 1];
+              const valB = rawValCell !== undefined && rawValCell !== null ? String(rawValCell).trim() : '';
+              if ((rawLbl.includes('コミュニティ') || rawLbl.includes('トピック')) && !rawLbl.includes('案内') && !rawLbl.includes('ガイド')) {
+                if (valB && !valB.startsWith('Threads投稿時') && !valB.startsWith('※')) {
+                  cfg.topic = valB;
+                }
+                continue;
+              }
+              const secKey = lookupSectionKey(rawLbl);
               if (secKey) {
                 foundSectionRows = true;
-                const valB = row[1] !== undefined && row[1] !== null ? String(row[1]).trim() : '';
                 sections[secKey] = valB;
               }
             }
@@ -1215,15 +1458,6 @@ export async function parseExcelFile(
             }
 
             const aiHistory: AiPostHistoryItem[] = [];
-            let tblHdrIdx = -1;
-            for (let r = 2; r < Math.min(35, rawRows.length); r++) {
-              const rowArr = (rawRows[r] || []).map((c) => String(c ?? '').trim());
-              const rowStr = rowArr.join(' ');
-              if (rowStr.includes('生成されたポスト') || rowStr.includes('AI指示プロンプト・テーマ')) {
-                tblHdrIdx = r;
-                break;
-              }
-            }
             if (tblHdrIdx !== -1) {
               const th = (rawRows[tblHdrIdx] || []).map((c) => String(c ?? '').trim());
               const idC = th.findIndex((h) => h.toUpperCase() === 'ID');
@@ -1232,7 +1466,7 @@ export async function parseExcelFile(
               const delC = th.findIndex((h) => h.includes('削除時間'));
               const genC = th.findIndex((h) => h.includes('生成された'));
               const engC = th.findIndex((h) => h.includes('使用AI') || h.includes('エンジン'));
-              const stC = th.findIndex((h) => h.includes('ステータス'));
+              const stC = th.findIndex((h) => h.includes('ステータス') || h.includes('状態'));
               const dtC = th.findIndex((h) => h.includes('完了日時'));
               const errC = th.findIndex((h) => h.includes('エラー'));
 
@@ -1240,8 +1474,7 @@ export async function parseExcelFile(
                 const row = rawRows[r];
                 if (!row) continue;
                 const rawLbl0 = String(row[0] ?? '').trim();
-                const kLbl0 = rawLbl0.replace(/^\d{1,2}[\s　.．:：\-]+/, '').trim();
-                if (labelToKey[rawLbl0] || labelToKey[kLbl0]) continue;
+                if (lookupSectionKey(rawLbl0)) continue;
                 if (rawLbl0.includes('コミュニティ') || rawLbl0.includes('トピック')) continue;
                 const rowStrChk = row.map((c) => String(c ?? '').trim()).join(' ');
                 if (rowStrChk.includes('生成されたポスト') || rowStrChk.includes('AI指示プロンプト・テーマ') || rawLbl0.toUpperCase() === 'ID') continue;
@@ -1274,6 +1507,81 @@ export async function parseExcelFile(
             result.aiPostConfig = cfg;
             result.aiPostHistory = aiHistory;
             result.settings = { ...(result.settings || {}), aiPostConfig: cfg, aiPostHistory: aiHistory };
+          }
+        }
+
+        // Check for 自動削除設定 sheet (or sheet containing 自動削除アクション)
+        let delSheetName = wb.SheetNames.find((name) => isAutoDeleteSheetName(name));
+        if (!delSheetName) {
+          delSheetName = wb.SheetNames.find((name) => {
+            const wsC = wb.Sheets[name];
+            const rowsC = XLSX.utils.sheet_to_json<any[]>(wsC, { header: 1 });
+            return rowsC.slice(0, 15).some((r) => (r || []).some((c) => String(c ?? '').includes('自動削除アクション')));
+          });
+        }
+        if (delSheetName) {
+          const wsDel = wb.Sheets[delSheetName];
+          const rawRows = XLSX.utils.sheet_to_json<any[]>(wsDel, { header: 1 });
+          if (rawRows.length >= 2) {
+            let hdrIdx = 0;
+            const colMap = { action: 0, desc: 1, enabled: 2, min: 3, max: 4, maxCnt: 5, unit: 6 };
+            for (let r = 0; r < Math.min(15, rawRows.length); r++) {
+              const strs = (rawRows[r] || []).map((c) => String(c ?? '').normalize('NFKC').trim());
+              const hasAct = strs.some((s) => s.includes('自動削除アクション') || ['アクション', '種別', '対象ポスト'].includes(s));
+              const hasCombo = strs.some((s) => s.includes('自動削除')) && strs.some((s) => s.includes('最小') || s.includes('最大') || s.includes('単位'));
+              if (hasAct || hasCombo) {
+                hdrIdx = r;
+                strs.forEach((s, ci) => {
+                  const sl = s.toLowerCase();
+                  if (s.includes('自動削除アクション') || ['アクション', '種別', '対象ポスト'].includes(s)) colMap.action = ci;
+                  else if (s.includes('説明')) colMap.desc = ci;
+                  else if (s.includes('自動削除') || sl.includes('on') || s.includes('有効') || s.includes('可否') || s.includes('状態')) colMap.enabled = ci;
+                  else if (s.includes('最小')) colMap.min = ci;
+                  else if (s.includes('最大時間') || (s.includes('最大') && !s.includes('件') && !s.includes('削除数'))) colMap.max = ci;
+                  else if (s.includes('件数') || s.includes('最大削除')) colMap.maxCnt = ci;
+                  else if (s.includes('単位')) colMap.unit = ci;
+                });
+                break;
+              }
+            }
+            const parseAutoDelBoolTs = (raw: any): boolean => {
+              if (typeof raw === 'boolean') return raw;
+              if (typeof raw === 'number') return raw >= 1;
+              const compact = String(raw ?? '').normalize('NFKC').trim().toLowerCase().replace(/[\s　]+/g, '');
+              if (!compact) return false;
+              if (['0', 'off', 'オフ', 'false', 'no', '無効', '停止', 'しない', 'なし', '無し', '残す', '×', '✕', '-', 'ー'].includes(compact)) return false;
+              if (/^0(?:\.0+)?(?:\D|$)/.test(compact)) return false;
+              if (['1', 'on', 'オン', 'true', 'yes', '有効', 'はい', '実行', 'enable', 'enabled', '○', '◯', '◎', '✓', '✔', 'あり', '有り', 'する'].includes(compact)) return true;
+              if (/^1(?:\.0+)?(?:\D|$)/.test(compact) || ['on(', 'on=', 'on:', 'オン(', '有効('].some((p) => compact.startsWith(p))) return true;
+              const num = Number(compact);
+              return !Number.isNaN(num) && num >= 1;
+            };
+            const parsedDel = createDefaultAutoDeleteConfig();
+            for (let r = hdrIdx + 1; r < rawRows.length; r++) {
+              const row = rawRows[r] || [];
+              let act = String(row[colMap.action] ?? '').normalize('NFKC').trim();
+              if (!act) {
+                const cand = row.slice(0, 7).map((c) => String(c ?? '').normalize('NFKC').trim()).find((s) => ['固定', 'fixed', '通常', 'テーマ', 'ai'].some((k) => s.toLowerCase().includes(k)));
+                if (cand) act = cand;
+              }
+              if (!act) continue;
+              const actL = act.toLowerCase();
+              const isEn = parseAutoDelBoolTs(row[colMap.enabled]);
+              const ruleParsed = normalizeAutoDeleteRule({
+                enabled: isEn,
+                minTime: Number(row[colMap.min] ?? 30),
+                maxTime: Number(row[colMap.max] ?? 60),
+                maxCountPerRun: Number(row[colMap.maxCnt] ?? 0),
+                unit: normalizeAutoDeleteUnit(String(row[colMap.unit] ?? '分')),
+              });
+              if (act.includes('固定') || actL.includes('fixed') || act.includes('通常') || act.includes('テーマ')) {
+                parsedDel.fixed = ruleParsed;
+              } else if (actL.includes('ai')) {
+                parsedDel.ai = ruleParsed;
+              }
+            }
+            result.autoDeleteConfig = parsedDel;
+            result.settings = { ...(result.settings || {}), autoDeleteConfig: parsedDel };
           }
         }
 

@@ -160,7 +160,7 @@ export function formatDurationJp(seconds: number): string {
   return `${rem}秒`;
 }
 
-import type { AiEngineId, AiPostConfig, AiPromptSections } from '../types';
+import type { AccountAutoDeleteConfig, AiEngineId, AiPostConfig, AiPromptSections, AutoDeleteRuleConfig, AutoDeleteTimeUnit } from '../types';
 
 export interface AiEngineMeta {
   id: AiEngineId;
@@ -171,12 +171,13 @@ export interface AiEngineMeta {
 }
 
 export const AI_ENGINES_META: AiEngineMeta[] = [
+  { id: 'pollinations', label: 'pollinations (Pollinations 無料HTTP)', defaultModel: 'openai', modeNote: '登録・APIキー不要 HTTP直結', placeholderKeyOrUrl: '空欄可 (HTTP直接生成)' },
+  { id: 'plai', label: 'plai (PLAI.chat 無料Web)', defaultModel: 'free', modeNote: 'AI専用Window推奨 / 登録不要', placeholderKeyOrUrl: '空欄可 (AI専用Windowで自動実行)' },
   { id: 'groq', label: 'groq (Groq高速API)', defaultModel: 'llama-3.3-70b-versatile', modeNote: 'API / 自動フォールバック対応', placeholderKeyOrUrl: 'gsk_... (Groq APIキー)' },
-  { id: 'gemini', label: 'gemini (Google Gemini)', defaultModel: 'gemini-2.5-flash', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'AIza... (空欄でAI専用Window利用可)' },
+  { id: 'gemini', label: 'gemini (Google Gemini)', defaultModel: 'gemini-2.5-flash', modeNote: 'ログイン不要Web / 無料枠API両対応', placeholderKeyOrUrl: '空欄可 (Gemini Web) / APIキー(AIza...)' },
   { id: 'duckai', label: 'duckai (Duck.ai 無料チャット)', defaultModel: 'gpt-4o-mini', modeNote: 'AI専用Window推奨 / 無料', placeholderKeyOrUrl: '空欄可 (AI専用Windowで自動実行)' },
   { id: 'venice', label: 'venice (Venice AI)', defaultModel: 'llama-3.3-70b', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'Venice APIキー (空欄でWindow利用可)' },
   { id: 'deepai', label: 'deepai (DeepAI)', defaultModel: 'standard', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'DeepAI APIキー (空欄でWindow利用可)' },
-  { id: 'talkai', label: 'talkai (TalkAI 無料Web)', defaultModel: 'gpt-4o-mini', modeNote: 'AI専用Window連携', placeholderKeyOrUrl: '空欄可 (AI専用Windowで自動実行)' },
   { id: 'chatgpt', label: 'chatgpt (OpenAI ChatGPT)', defaultModel: 'gpt-4o-mini', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'sk-... (空欄でAI専用Window利用可)' },
   { id: 'qwen', label: 'qwen (Qwen Chat / DashScope)', defaultModel: 'qwen-plus', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'DashScope APIキー (空欄でWindow利用可)' },
   { id: 'mistral', label: 'mistral (Mistral / Le Chat)', defaultModel: 'mistral-small-latest', modeNote: 'API または AI専用Window', placeholderKeyOrUrl: 'Mistral APIキー (空欄でWindow利用可)' },
@@ -348,22 +349,26 @@ export function createDefaultAiPromptSections(
 
 export const AI_LOGIN_FREE_ENGINES: AiEngineId[] = [
   'duckai',
-  'talkai',
-  'deepai',
+  'gemini',
   'venice',
+  'plai',
+  'deepai',
+  'copilot',
+  'pollinations',
 ];
 
 export const DEFAULT_AI_FAILOVER_ORDER: AiEngineId[] = [
   'duckai',
-  'talkai',
-  'deepai',
-  'venice',
-  'groq',
   'gemini',
+  'venice',
+  'plai',
+  'deepai',
+  'copilot',
+  'pollinations',
+  'groq',
   'chatgpt',
   'grok',
   'claude',
-  'copilot',
   'perplexity',
   'deepseek',
   'qwen',
@@ -468,6 +473,10 @@ export function createDefaultAiPostConfig(overrides?: Partial<AiPostConfig>): Ai
 
 export interface AiThemeGroup {
   title: string;
+  parentTitle?: string;
+  headingKind?: string;
+  description?: string;
+  isExplicit?: boolean;
   key: string;
   items: string[];
 }
@@ -504,6 +513,8 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     /^\s*(?:[■◆▼★☆◎□◇●○▶▷]\s*\S|【[^】]{1,40}】|#{1,4}\s+\S|テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（([]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S*|[A-Za-zＡ-Ｚ]\s+[^\x00-\x7F])/;
   const reLetteredOrNumberedHead =
     /^\s*(?:[#■◆▼★☆◎□◇●○▶▷\s]*)(?:テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（([]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S|\d{1,2}[.．)）:：]\s*\S)/;
+  const reOverviewBanner =
+    /^\s*(?:\d{1,2}[.．)）:：]\s*|[#■◆▼★☆◎□◇●○▶▷\s]*)?(?:(?:投稿|発信)?(?:テーマ|カテゴリー|カテゴリ)(?:一覧|リスト)(?:\s*(?:【[^】]*】|\([^)]*\)|（[^）]*）))?|【\s*全\s*\d+\s*(?:カテゴリー|カテゴリ|テーマ)\s*】)\s*$/;
   const reMetaHeading =
     /(?:テーマ(?:選択|選定|一覧|方針)|(?:選択|選定|運用|投稿|作成)(?:の)?ルール|特に(?:重視|意識|強化)する(?:カテゴリー|カテゴリ|テーマ)|重点(?:カテゴリー|カテゴリ|テーマ)|注意事項|補足説明|カテゴリー一覧|カテゴリ一覧|発信テーマ一覧)/;
 
@@ -515,8 +526,93 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
   });
 
   const hasExplicitHeadings = nonEmpty.some(
-    (row) => !row.isBlank && reExplicitHeading.test(row.stripped) && !reBullet.test(row.stripped)
+    (row) =>
+      !row.isBlank &&
+      !reOverviewBanner.test(row.stripped) &&
+      reExplicitHeading.test(row.stripped) &&
+      !reBullet.test(row.stripped)
   );
+
+  let hasNumberedBulletSections = false;
+  if (!hasExplicitHeadings) {
+    const topNumCnt = nonEmpty.filter(
+      (row) =>
+        !row.isBlank &&
+        row.indent === 0 &&
+        reNumLine.test(row.stripped) &&
+        !reOverviewBanner.test(row.stripped) &&
+        !reBullet.test(row.stripped)
+    ).length;
+    const bulletCnt = nonEmpty.filter(
+      (row) => !row.isBlank && (reBullet.test(row.stripped) || reIndentedNum.test(row.stripped))
+    ).length;
+    if (topNumCnt >= 2 && bulletCnt >= 2) {
+      hasNumberedBulletSections = true;
+    }
+  }
+
+  const getHeadingKind = (st: string, ind: number): string => {
+    if (/^\s*#{1}\s+\S/.test(st)) return 'h1';
+    if (/^\s*#{2,}\s+\S/.test(st)) return 'h2';
+    if (
+      /^\s*(?:テーマ\s*[A-Za-zＡ-Ｚ0-9０-９一-十①-⑳]|[（([]?[A-Za-zＡ-Ｚ][)）\]．.：:]\s*\S*|[A-Za-zＡ-Ｚ]\s+[^\x00-\x7F])/.test(
+        st
+      )
+    ) {
+      return 'lettered';
+    }
+    if (/^\s*【[^】]{1,40}】/.test(st)) return 'bracket';
+    if (/^\s*[■◆▼★☆◎□◇●○▶▷]\s*\S/.test(st)) return 'symbol';
+    if (ind === 0 && reNumLine.test(st)) return 'numbered';
+    return 'plain';
+  };
+
+  const isHeadingCandidate = (st: string, ind: number): boolean => {
+    if (reBullet.test(st) || reOverviewBanner.test(st)) return false;
+    if (reExplicitHeading.test(st)) return true;
+    if (hasNumberedBulletSections && ind === 0 && reNumLine.test(st)) return true;
+    return false;
+  };
+
+  const blockHasBulletsAhead = (startPos: number): boolean => {
+    for (let j = startPos + 1; j < nonEmpty.length; j++) {
+      const row = nonEmpty[j];
+      if (row.isBlank) continue;
+      if (reOverviewBanner.test(row.stripped) || isHeadingCandidate(row.stripped, row.indent)) break;
+      if (reBullet.test(row.stripped) || reIndentedNum.test(row.stripped) || row.indent >= 2) return true;
+      if (hasExplicitHeadings && reNumLine.test(row.stripped)) return true;
+    }
+    return false;
+  };
+
+  const blockHasSiblingSubheadingAhead = (startPos: number): boolean => {
+    let sawBullet = false;
+    for (let p2 = startPos + 1; p2 < nonEmpty.length; p2++) {
+      const r2 = nonEmpty[p2];
+      if (r2.isBlank) continue;
+      if (reOverviewBanner.test(r2.stripped) || isHeadingCandidate(r2.stripped, r2.indent)) break;
+      const isB2 =
+        reBullet.test(r2.stripped) ||
+        reIndentedNum.test(r2.stripped) ||
+        r2.indent >= 2 ||
+        (hasExplicitHeadings && reNumLine.test(r2.stripped));
+      if (isB2) {
+        sawBullet = true;
+        continue;
+      }
+      if (sawBullet) {
+        for (let p3 = p2 + 1; p3 < nonEmpty.length; p3++) {
+          const r3 = nonEmpty[p3];
+          if (r3.isBlank) break;
+          if (reBullet.test(r3.stripped) || reIndentedNum.test(r3.stripped) || (r2.indent === 0 && r3.indent >= 2)) {
+            return true;
+          }
+          break;
+        }
+      }
+    }
+    return false;
+  };
 
   let groups: AiThemeGroup[] = [];
   let curGroup: AiThemeGroup | null = null;
@@ -542,7 +638,13 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     const mB = st.match(reBullet);
     const mIndNum = st.match(reIndentedNum);
     const mNum = st.match(reNumLine);
-    const isExpHead = reExplicitHeading.test(st) && !mB;
+    const isOverview = !mB && reOverviewBanner.test(st);
+    const isExpHead = !mB && !isOverview && isHeadingCandidate(st, indent);
+
+    if (isOverview) {
+      curGroup = null;
+      continue;
+    }
 
     if (!mB && st.length <= 40 && reMetaHeading.test(st) && !reLetteredOrNumberedHead.test(st)) {
       inMetaSection = true;
@@ -560,13 +662,43 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     }
 
     if (isExpHead) {
-      curGroup = { title: st, key: normalizeAiThemeKey(st), items: [] };
+      curGroup = {
+        title: st,
+        parentTitle: '',
+        headingKind: getHeadingKind(st, indent),
+        description: '',
+        isExplicit: true,
+        key: normalizeAiThemeKey(st),
+        items: [],
+      };
       groups.push(curGroup);
       continue;
     }
 
+    if (
+      curGroup &&
+      curGroup.isExplicit &&
+      curGroup.items.length === 0 &&
+      !mB &&
+      !mIndNum &&
+      !(hasExplicitHeadings && mNum) &&
+      blockHasBulletsAhead(pos) &&
+      !(nextIsBullet && blockHasSiblingSubheadingAhead(pos))
+    ) {
+      curGroup.description = curGroup.description ? `${curGroup.description}\n${st}` : st;
+      continue;
+    }
+
     if (!mB && !mIndNum && nextIsBullet) {
-      curGroup = { title: st, key: normalizeAiThemeKey(st), items: [] };
+      curGroup = {
+        title: st,
+        parentTitle: '',
+        headingKind: 'plain',
+        description: '',
+        isExplicit: false,
+        key: normalizeAiThemeKey(st),
+        items: [],
+      };
       groups.push(curGroup);
       continue;
     }
@@ -574,7 +706,7 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     if (mB) {
       const itemTxt = mB[1].trim();
       if (!curGroup) {
-        curGroup = { title: '', key: '__flat__', items: [] };
+        curGroup = { title: '', parentTitle: '', headingKind: 'plain', description: '', isExplicit: false, key: '__flat__', items: [] };
         groups.push(curGroup);
       }
       if (itemTxt) curGroup.items.push(itemTxt);
@@ -584,7 +716,7 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     if (mIndNum) {
       const itemTxt = mIndNum[1].trim();
       if (!curGroup) {
-        curGroup = { title: '', key: '__flat__', items: [] };
+        curGroup = { title: '', parentTitle: '', headingKind: 'plain', description: '', isExplicit: false, key: '__flat__', items: [] };
         groups.push(curGroup);
       }
       if (itemTxt) curGroup.items.push(itemTxt);
@@ -600,7 +732,7 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     if (mNum && !hasExplicitHeadings) {
       const itemTxt = mNum[1].trim();
       if (!curGroup) {
-        curGroup = { title: '', key: '__flat__', items: [] };
+        curGroup = { title: '', parentTitle: '', headingKind: 'plain', description: '', isExplicit: false, key: '__flat__', items: [] };
         groups.push(curGroup);
       }
       if (itemTxt) curGroup.items.push(itemTxt);
@@ -622,11 +754,41 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     }
   }
 
+  let pendingParent: { idx: number; hk: string; title: string } | null = null;
+  const parentHasChild = new Set<number>();
+  groups.forEach((g, gIdx) => {
+    const hk = g.headingKind || 'plain';
+    if (g.items.length === 0 && g.title) {
+      if (!pendingParent || hk === 'lettered' || hk === 'h1' || hk === pendingParent.hk) {
+        pendingParent = { idx: gIdx, hk, title: g.title };
+      }
+      return;
+    }
+    if (pendingParent && g.items.length > 0) {
+      const isChild =
+        !g.isExplicit ||
+        ((pendingParent.hk === 'lettered' || pendingParent.hk === 'h1') &&
+          (hk === 'plain' || hk === 'numbered' || hk === 'bracket' || hk === 'symbol' || hk === 'h2'));
+      if (isChild) {
+        if (!g.parentTitle) g.parentTitle = pendingParent.title;
+        parentHasChild.add(pendingParent.idx);
+      } else if (hk === 'lettered' || hk === 'h1' || hk === pendingParent.hk) {
+        pendingParent = null;
+      }
+    }
+  });
+
   const itemGroups = groups.filter((g) => g.items.length > 0);
-  if (itemGroups.length >= 2) {
+  const itemGroupKeys = new Set(itemGroups.map((g) => g.key));
+  if (itemGroups.length > 0) {
     const hasH2 = itemGroups.some((g) => /^#{2,}\s/.test(g.title));
-    groups = groups.filter((g) => {
+    const dropAllEmpty =
+      itemGroups.length >= 2 || (itemGroups.length === 1 && itemGroups[0].items.length >= 2);
+    groups = groups.filter((g, gIdx) => {
       if (g.items.length === 0) {
+        if (dropAllEmpty) return false;
+        if (parentHasChild.has(gIdx)) return false;
+        if (itemGroupKeys.has(g.key)) return false;
         if (hasH2 && /^#\s/.test(g.title)) return false;
         if (/(?:一覧|全\d+|カテゴリー|カテゴリ)/.test(g.title)) return false;
       }
@@ -644,7 +806,7 @@ export function parseAiThemeHierarchy(rawTheme: string): AiThemeGroup[] {
     if (cItems.length > 0) flatCommaItems.push(...cItems);
   }
   if (flatCommaItems.length >= 2) {
-    return [{ title: '', key: '__flat__', items: flatCommaItems }];
+    return [{ title: '', parentTitle: '', headingKind: 'plain', description: '', isExplicit: false, key: '__flat__', items: flatCommaItems }];
   }
 
   return [];
@@ -654,7 +816,67 @@ export function formatFirstAutoThemePreview(groups: AiThemeGroup[]): string {
   if (!groups.length) return '';
   const g = groups[0];
   if (g.items.length > 0) {
-    return g.title ? `${g.title}\n・${g.items[0]}` : `・${g.items[0]}`;
+    const parts = [`・${g.items[0]}`];
+    const ctx: string[] = [];
+    if (g.parentTitle) ctx.push(`親カテゴリ: ${g.parentTitle}`);
+    if (g.title) ctx.push(`${g.parentTitle ? 'サブテーマ' : 'カテゴリ'}: ${g.title}`);
+    if (ctx.length > 0) parts.push(`（${ctx.join(' ／ ')}）`);
+    if (g.description) parts.push(g.description);
+    return parts.join('\n');
   }
-  return g.title;
+  return g.parentTitle ? `${g.parentTitle}\n${g.title}` : g.title;
 }
+
+export function normalizeAutoDeleteUnit(raw?: string): AutoDeleteTimeUnit {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.includes('秒') || s === 's' || s === 'sec' || s === 'secs' || s === 'second' || s === 'seconds') return '秒';
+  if (s.includes('時間') || s === 'h' || s === 'hr' || s === 'hrs' || s === 'hour' || s === 'hours') return '時間';
+  return '分';
+}
+
+export function normalizeAutoDeleteRule(raw?: Partial<AutoDeleteRuleConfig>): AutoDeleteRuleConfig {
+  const minRaw = Number(raw?.minTime ?? 30);
+  const maxRaw = Number(raw?.maxTime ?? 60);
+  const safeMin = Number.isFinite(minRaw) && minRaw > 0 ? minRaw : 30;
+  const safeMax = Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : safeMin;
+  const minTime = Math.min(safeMin, safeMax);
+  const maxTime = Math.max(safeMin, safeMax);
+  const maxCountRaw = Number(raw?.maxCountPerRun ?? 0);
+  return {
+    enabled: Boolean(raw?.enabled),
+    minTime,
+    maxTime,
+    maxCountPerRun: Number.isFinite(maxCountRaw) && maxCountRaw > 0 ? Math.floor(maxCountRaw) : 0,
+    unit: normalizeAutoDeleteUnit(raw?.unit),
+  };
+}
+
+export function createDefaultAutoDeleteConfig(
+  override?: Partial<AccountAutoDeleteConfig>
+): AccountAutoDeleteConfig {
+  return {
+    fixed: normalizeAutoDeleteRule(override?.fixed),
+    ai: normalizeAutoDeleteRule(override?.ai),
+  };
+}
+
+export function formatAutoDeleteRuleSpec(rule?: Partial<AutoDeleteRuleConfig>): string {
+  if (!rule || !rule.enabled) return '';
+  const norm = normalizeAutoDeleteRule(rule);
+  if (norm.minTime === norm.maxTime) {
+    return `${norm.minTime}${norm.unit}`;
+  }
+  return `${norm.minTime}〜${norm.maxTime}${norm.unit}`;
+}
+
+export function formatAutoDeleteSummaryText(cfg?: Partial<AccountAutoDeleteConfig>): string {
+  const full = createDefaultAutoDeleteConfig(cfg);
+  const fmtOne = (label: string, r: AutoDeleteRuleConfig) => {
+    if (!r.enabled) return `${label}: OFF`;
+    const spec = formatAutoDeleteRuleSpec(r);
+    const cap = r.maxCountPerRun > 0 ? `・最大${r.maxCountPerRun}件/回` : '・全件';
+    return `${label}: ON(${spec}${cap})`;
+  };
+  return `${fmtOne('固定', full.fixed)} / ${fmtOne('AI', full.ai)}`;
+}
+

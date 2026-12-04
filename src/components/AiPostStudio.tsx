@@ -107,11 +107,11 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
     config.fallbackCandidates
   );
 
-  const loginFreeEngines = AI_ENGINES_META.filter((e) =>
-    AI_LOGIN_FREE_ENGINES.includes(e.id)
-  );
+  const loginFreeEngines = AI_LOGIN_FREE_ENGINES.map((id) =>
+    AI_ENGINES_META.find((e) => e.id === id)!
+  ).filter(Boolean);
   const otherEngines = AI_ENGINES_META.filter(
-    (e) => !AI_LOGIN_FREE_ENGINES.includes(e.id)
+    (e) => !AI_LOGIN_FREE_ENGINES.includes(e.id) || e.id === 'gemini'
   );
 
   const parsedThemeGroups = useMemo(
@@ -476,7 +476,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
               type="text"
               value={config.engine}
               onChange={(e) => setConfig({ ...config, engine: e.target.value })}
-              placeholder="例: duckai, talkai, deepai (カンマ区切りで複数指定可)"
+              placeholder="例: duckai, gemini, venice (カンマ区切りで複数指定可)"
               className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded-lg text-white font-mono focus:outline-none focus:border-indigo-500"
             />
 
@@ -509,7 +509,7 @@ export const AiPostStudio: React.FC<AiPostStudioProps> = ({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] font-bold text-indigo-300 px-1.5 py-0.5 rounded bg-indigo-950/60 border border-indigo-800/70">
-                  API・要ログイン(14種)
+                  API・その他(13種)
                 </span>
                 {otherEngines.map((eng) => {
                   const orderIdx = selectedEngines.indexOf(eng.id);

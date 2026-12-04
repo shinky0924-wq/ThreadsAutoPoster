@@ -173,17 +173,17 @@ Windows 11 の「スマート アプリ コントロール」が有効な環境�
 ● シート構成（A列〜E列 / F列以降は余白）:
   ・1〜2行目 (スケジュール): 実行時間 / 曜日 / ポスト間隔 / 有効/無効 / メモ
   ・3〜4行目 (AIエンジン): AIエンジン / AIモデル名(空欄=既定モデル自動) / AIフォールバック候補(空欄=自動切替/off=切替なし) / AI専用ウィンドウ連携(1=ON/0=OFF) / AI APIキー / 接続URL
-  ・5〜6行目 (破線ガイド): ログイン不要(優先) 4種・API/要ログイン14種の一覧とカンマ「,」複数指定ガイド
+  ・5〜6行目 (破線ガイド): ログイン不要(優先) 7種・API/その他13種(gemini含む)の一覧とカンマ「,」複数指定ガイド
   ・7〜17行目 (プロンプト項目【】付送信 / AI認識最適化順):
       キャラ設定 / ターゲット層 / 自店の強み・アピールポイント（USP） / 投稿テーマ（切り口） / 具体的なCTA（行動喚起） / 口調・文体ルール / プロンプト / お手本サンプル / NGルール / 出力ルール
       ※入力済みの項目のみ「【項目名】＋内容」として固定プロンプトの下に結合して送信されます（空欄項目は省略）。
   ・19行目〜 (生成ポスト履歴): 投稿されたAI文章・使用エンジン・ステータス・完了日時が自動追記されます。
 
-● 対応AIエンジン(全18種)と自動フォールバック:
-  ・ログイン不要(優先): duckai / talkai / deepai / venice
-  ・API・要ログイン(14種): groq / gemini / chatgpt / grok / claude / copilot / perplexity / deepseek / qwen / mistral / openrouter / ollama / lmstudio / chrome_builtin
+● 対応AIエンジン(全19種)と自動フォールバック:
+  ・ログイン不要(優先7種): duckai / gemini / venice / plai / deepai / copilot / pollinations
+  ・API・その他(13種 / geminiはAPI設定時も対象): groq / gemini / chatgpt / grok / claude / perplexity / deepseek / qwen / mistral / openrouter / ollama / lmstudio / chrome_builtin
   ・エンジン名・モデル名・フォールバック・APIキー/URLはすべてカンマ「,」区切りで複数指定できます。
-    例) エンジン: 「duckai, talkai, deepai」 / API: 「groq:gsk_xxx, gemini:AIza..., ollama:http://127.0.0.1:11434」
+    例) エンジン: 「duckai, gemini, venice」 / API: 「groq:gsk_xxx, gemini:AIza..., ollama:http://127.0.0.1:11434」
   ・失敗時は自動で次のAI（フォールバック空欄時はログイン不要サイト優先で残り全種）へ切り替わります。
 
 ● ウィンドウ完全分離仕様（重要）:
