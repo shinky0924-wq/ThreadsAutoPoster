@@ -5,6 +5,9 @@ import {
   AccountDesignProfile,
   AccountAutoDeleteConfig,
   AutoDeleteRuleConfig,
+  AiNgWordItem,
+  DetectionSettingsConfig,
+  RetrySkipSettingsConfig,
   PostItem,
   DailyGreetingSlot,
   AiPostConfig,
@@ -21,6 +24,14 @@ import {
   AI_ENGINES_META,
   AI_PROMPT_SECTION_META,
   normalizeAiEngineList,
+  DEFAULT_AI_NG_WORDS,
+  DETECTION_SETTING_DEFS,
+  RETRY_SKIP_SETTING_DEFS,
+  normalizeDetectionSettings,
+  normalizeRetrySkipSettings,
+  normalizeAiNgWords,
+  parseOnOffBoolean,
+  formatOnOffLabel,
 } from './spintax';
 
 function normalizeTone(raw?: string): AccountDesignProfile['tone'] | undefined {
@@ -98,13 +109,63 @@ function isAutoDeleteSheetName(sname: string): boolean {
   );
 }
 
+function isAiNgWordsSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
+  if (!compact) return false;
+  return (
+    compact === 'ai出力ng語句' ||
+    compact === 'ng語句' ||
+    compact === 'aingwords' ||
+    compact.includes('ai出力ng') ||
+    compact.includes('ng語句')
+  );
+}
+
+function isDetectionSettingsSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=・]+/g, '');
+  if (!compact) return false;
+  return (
+    compact.includes('検知ログアウト対策') ||
+    compact.includes('検知対策') ||
+    compact.includes('ログアウト対策') ||
+    compact === 'detectionsettings'
+  );
+}
+
+function isRetrySkipSettingsSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=・]+/g, '');
+  if (!compact) return false;
+  return (
+    compact.includes('スキップ再試行') ||
+    compact.includes('再試行スキップ') ||
+    compact.includes('スキップ設定') ||
+    compact === 'retryskipsettings'
+  );
+}
+
 function isSystemSheetName(sname: string, rawRows?: any[][]): boolean {
   const s = String(sname || '').trim();
   const sl = s.toLowerCase();
   if (!s) return true;
   if (isAiPostSheetName(s)) return true;
   if (isAutoDeleteSheetName(s)) return true;
-  if (rawRows && rawRows.slice(0, 5).some((row) => (row || []).some((c) => String(c ?? '').includes('自動削除アクション')))) {
+  if (isAiNgWordsSheetName(s)) return true;
+  if (isDetectionSettingsSheetName(s)) return true;
+  if (isRetrySkipSettingsSheetName(s)) return true;
+  if (
+    rawRows &&
+    rawRows.slice(0, 6).some((row) =>
+      (row || []).some((c) => {
+        const cs = String(c ?? '');
+        return (
+          cs.includes('自動削除アクション') ||
+          cs.includes('検知対策項目') ||
+          cs.includes('スキップ・再試行項目') ||
+          cs.includes('NG語句（AI出力')
+        );
+      })
+    )
+  ) {
     return true;
   }
   if (['設定', 'config', 'setting', '基本設定', 'テーマ設定', 'themesetting', 'themeconfig'].some((k) => sl.includes(k))) return true;
@@ -411,6 +472,24 @@ export async function buildStyledAccountWorkbook(
   });
   populateAutoDeleteWorksheet(delWs, account.autoDeleteConfig);
 
+  // 4. AI出力NG語句シート
+  const ngWs = wb.addWorksheet('AI出力NG語句', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+  });
+  populateAiNgWordsWorksheet(ngWs, account.aiNgWords);
+
+  // 5. 検知・ログアウト対策設定シート
+  const detWs = wb.addWorksheet('検知・ログアウト対策設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  });
+  populateDetectionSettingsWorksheet(detWs, account.detectionSettings);
+
+  // 6. スキップ・再試行設定シート（検知・ログアウト対策とは別シートで登録）
+  const rsWs = wb.addWorksheet('スキップ・再試行設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  });
+  populateRetrySkipWorksheet(rsWs, account.retrySkipSettings);
+
   return wb;
 }
 
@@ -520,6 +599,204 @@ export function populateAutoDeleteWorksheet(
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       }
     });
+  });
+}
+
+export function populateAiNgWordsWorksheet(
+  ws: ExcelJS.Worksheet,
+  rawWords?: AiNgWordItem[]
+): void {
+  const items = rawWords && rawWords.length > 0 ? normalizeAiNgWords(rawWords) : DEFAULT_AI_NG_WORDS;
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [{ width: 38 }, { width: 20 }, { width: 34 }];
+
+  const hdrFill = solidFill('FF881337');
+  const evenFill = solidFill('FFFFF1F2');
+  const oddFill = solidFill('FFFFFFFF');
+  const hdrBorder = thinBorder('FF4C0519');
+  const dataBorder = thinBorder('FFE2E8F0');
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const bodyFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF0F172A' } };
+  const stateFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+
+  const headers = ['NG語句（AI出力に含まれたらスキップ）', '有効(1=ON/0=OFF)', 'メモ・備考'];
+  const r1 = ws.getRow(1);
+  r1.height = 28;
+  headers.forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = hdrFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: idx === 1 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+  });
+
+  const totalRows = Math.max(items.length + 5, 20);
+  for (let i = 0; i < totalRows; i++) {
+    const item = i < items.length ? items[i] : null;
+    const rNum = i + 2;
+    const row = ws.getRow(rNum);
+    row.height = 24;
+    const rowFill = rNum % 2 === 1 ? evenFill : oddFill;
+    const vals = item ? [item.phrase, formatOnOffLabel(item.enabled), item.memo] : ['', '', ''];
+    vals.forEach((v, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = v;
+      cell.fill = rowFill;
+      cell.border = dataBorder;
+      cell.font = cIdx === 1 && item ? stateFont : bodyFont;
+      cell.alignment = { horizontal: cIdx === 1 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+    });
+  }
+}
+
+export function populateDetectionSettingsWorksheet(
+  ws: ExcelJS.Worksheet,
+  rawCfg?: Partial<DetectionSettingsConfig>
+): void {
+  const cfg = normalizeDetectionSettings(rawCfg);
+  ws.views = [{ state: 'frozen', ySplit: 2, showGridLines: true }];
+  ws.columns = [{ width: 32 }, { width: 22 }, { width: 96 }];
+
+  ws.mergeCells('A1:C1');
+  const r1 = ws.getRow(1);
+  r1.height = 26;
+  const bannerFill = solidFill('FF1E1B4B');
+  const valHdrFill = solidFill('FF312E81');
+  const labelFill = solidFill('FFEDE9FE');
+  const whiteFill = solidFill('FFFFFFFF');
+  const hdrBorder = thinBorder('FF1E1B4B');
+  const dataBorder = thinBorder('FFCBD5E1');
+  const bannerFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const boldDarkFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+  const descFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF334155' } };
+
+  r1.getCell(1).value = '【検知・ログアウト対策設定（ブラウザ環境＆ウォームアップ）】';
+  for (let c = 1; c <= 3; c++) {
+    const cell = r1.getCell(c);
+    cell.fill = bannerFill;
+    cell.font = bannerFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'left', vertical: 'middle' };
+  }
+
+  const r2 = ws.getRow(2);
+  r2.height = 24;
+  const hTitles = ['検知対策項目', '設定値 (1=ON/0=OFF)', '機能の説明・動作仕様'];
+  hTitles.forEach((lbl, idx) => {
+    const cell = r2.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = idx === 1 ? valHdrFill : bannerFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: idx === 1 ? 'right' : 'left', vertical: 'middle', wrapText: true };
+  });
+
+  DETECTION_SETTING_DEFS.forEach((def, idx) => {
+    const row = ws.getRow(idx + 3);
+    row.height = 42;
+    const isEnabled = cfg[def.key];
+
+    const c1 = row.getCell(1);
+    c1.value = def.excelLabel;
+    c1.fill = labelFill;
+    c1.font = boldDarkFont;
+    c1.border = dataBorder;
+    c1.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+    const c2 = row.getCell(2);
+    c2.value = formatOnOffLabel(isEnabled);
+    c2.fill = whiteFill;
+    c2.font = boldDarkFont;
+    c2.border = dataBorder;
+    c2.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const c3 = row.getCell(3);
+    c3.value = def.description;
+    c3.fill = whiteFill;
+    c3.font = descFont;
+    c3.border = dataBorder;
+    c3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  });
+}
+
+export function populateRetrySkipWorksheet(
+  ws: ExcelJS.Worksheet,
+  rawCfg?: Partial<RetrySkipSettingsConfig>
+): void {
+  const cfg = normalizeRetrySkipSettings(rawCfg);
+  ws.views = [{ state: 'frozen', ySplit: 2, showGridLines: true }];
+  ws.columns = [{ width: 36 }, { width: 18 }, { width: 96 }];
+
+  ws.mergeCells('A1:C1');
+  const r1 = ws.getRow(1);
+  r1.height = 26;
+  const bannerFill = solidFill('FF7C2D12');
+  const valHdrFill = solidFill('FFB45309');
+  const amberLabelFill = solidFill('FFFEF3C7');
+  const pinkLabelFill = solidFill('FFFFE4E6');
+  const whiteFill = solidFill('FFFFFFFF');
+  const hdrBorder = thinBorder('FF7C2D12');
+  const dataBorder = thinBorder('FFCBD5E1');
+  const bannerFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const boldDarkFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+  const descFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF334155' } };
+
+  r1.getCell(1).value = '【AI生成・スキップ時動作設定（再試行回数・スキップ時待機時間・DB登録）】';
+  for (let c = 1; c <= 3; c++) {
+    const cell = r1.getCell(c);
+    cell.fill = bannerFill;
+    cell.font = bannerFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'left', vertical: 'middle' };
+  }
+
+  const r2 = ws.getRow(2);
+  r2.height = 24;
+  const hTitles = ['スキップ・再試行項目', '設定値', '機能の説明・動作仕様'];
+  hTitles.forEach((lbl, idx) => {
+    const cell = r2.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = idx === 1 ? valHdrFill : bannerFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: idx === 1 ? 'right' : 'left', vertical: 'middle', wrapText: true };
+  });
+
+  RETRY_SKIP_SETTING_DEFS.forEach((def, idx) => {
+    const row = ws.getRow(idx + 3);
+    row.height = 40;
+    const rawVal = cfg[def.key];
+
+    const c1 = row.getCell(1);
+    c1.value = def.excelLabel;
+    c1.fill = def.highlightPink ? pinkLabelFill : amberLabelFill;
+    c1.font = boldDarkFont;
+    c1.border = dataBorder;
+    c1.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+    const c2 = row.getCell(2);
+    if (def.valueType === 'bool') {
+      c2.value = formatOnOffLabel(Boolean(rawVal));
+    } else if (def.valueType === 'int') {
+      c2.value = Math.max(1, Math.floor(Number(rawVal) || 3));
+    } else {
+      const fVal = Number(rawVal) || 0;
+      c2.value = Number.isInteger(fVal) ? fVal : Math.round(fVal * 100) / 100;
+    }
+    c2.fill = whiteFill;
+    c2.font = boldDarkFont;
+    c2.border = dataBorder;
+    c2.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const c3 = row.getCell(3);
+    c3.value = def.description;
+    c3.fill = whiteFill;
+    c3.font = descFont;
+    c3.border = dataBorder;
+    c3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   });
 }
 
@@ -1025,6 +1302,9 @@ export async function parseExcelFile(
   aiPostConfig?: AiPostConfig;
   aiPostHistory?: AiPostHistoryItem[];
   autoDeleteConfig?: AccountAutoDeleteConfig;
+  detectionSettings?: DetectionSettingsConfig;
+  retrySkipSettings?: RetrySkipSettingsConfig;
+  aiNgWords?: AiNgWordItem[];
   fileName: string;
 }> {
   return new Promise((resolve, reject) => {
@@ -1041,6 +1321,9 @@ export async function parseExcelFile(
           aiPostConfig?: AiPostConfig;
           aiPostHistory?: AiPostHistoryItem[];
           autoDeleteConfig?: AccountAutoDeleteConfig;
+          detectionSettings?: DetectionSettingsConfig;
+          retrySkipSettings?: RetrySkipSettingsConfig;
+          aiNgWords?: AiNgWordItem[];
           fileName: string;
         } = { fileName: file.name };
 
@@ -1582,6 +1865,132 @@ export async function parseExcelFile(
             }
             result.autoDeleteConfig = parsedDel;
             result.settings = { ...(result.settings || {}), autoDeleteConfig: parsedDel };
+          }
+        }
+
+        // Check for AI出力NG語句 sheet
+        let ngSheetName = wb.SheetNames.find((name) => isAiNgWordsSheetName(name));
+        if (!ngSheetName) {
+          ngSheetName = wb.SheetNames.find((name) => {
+            const wsC = wb.Sheets[name];
+            const rowsC = XLSX.utils.sheet_to_json<any[]>(wsC, { header: 1 });
+            return rowsC.slice(0, 5).some((r) => (r || []).some((c) => String(c ?? '').includes('NG語句')));
+          });
+        }
+        if (ngSheetName) {
+          const wsNg = wb.Sheets[ngSheetName];
+          const rawRows = XLSX.utils.sheet_to_json<any[]>(wsNg, { header: 1 });
+          if (rawRows.length >= 2) {
+            let hdrIdx = 0;
+            for (let r = 0; r < Math.min(5, rawRows.length); r++) {
+              const sRow = (rawRows[r] || []).map((c) => String(c ?? '').trim());
+              if (sRow.some((s) => s.includes('NG語句') || s.includes('有効'))) {
+                hdrIdx = r;
+                break;
+              }
+            }
+            const parsedNg: AiNgWordItem[] = [];
+            for (let r = hdrIdx + 1; r < rawRows.length; r++) {
+              const row = rawRows[r] || [];
+              const phrase = String(row[0] ?? '').trim();
+              if (!phrase) continue;
+              const enVal = row.length > 1 ? row[1] : '1=ON';
+              const memoVal = row.length > 2 ? String(row[2] ?? '').trim() : '';
+              parsedNg.push({
+                phrase,
+                enabled: parseOnOffBoolean(enVal, true),
+                memo: memoVal,
+              });
+            }
+            if (parsedNg.length > 0) {
+              result.aiNgWords = normalizeAiNgWords(parsedNg);
+              result.settings = { ...(result.settings || {}), aiNgWords: result.aiNgWords };
+            }
+          }
+        }
+
+        // Check for 検知・ログアウト対策設定 sheet
+        let detSheetName = wb.SheetNames.find((name) => isDetectionSettingsSheetName(name));
+        if (!detSheetName) {
+          detSheetName = wb.SheetNames.find((name) => {
+            const wsC = wb.Sheets[name];
+            const rowsC = XLSX.utils.sheet_to_json<any[]>(wsC, { header: 1 });
+            return rowsC.slice(0, 12).some((r) => (r || []).some((c) => String(c ?? '').includes('検知対策項目')));
+          });
+        }
+        if (detSheetName) {
+          const wsDet = wb.Sheets[detSheetName];
+          const rawRows = XLSX.utils.sheet_to_json<any[]>(wsDet, { header: 1 });
+          const parsedDet: Partial<DetectionSettingsConfig> = {};
+          let foundDet = false;
+          for (const row of rawRows) {
+            if (!row || row.length < 2) continue;
+            const k = String(row[0] ?? '').normalize('NFKC').trim();
+            const v = row[1];
+            if (!k) continue;
+            if (k.includes('画面表示')) { parsedDet.showBrowser = parseOnOffBoolean(v, true); foundDet = true; }
+            else if (k.includes('同時稼働ガード')) { parsedDet.concurrentGuard = parseOnOffBoolean(v, true); foundDet = true; }
+            else if (k.includes('ステルス') || k.includes('環境整合')) { parsedDet.stealthConsistency = parseOnOffBoolean(v, true); foundDet = true; }
+            else if (k.includes('起動時ウォームアップ')) { parsedDet.startupWarmup = parseOnOffBoolean(v, true); foundDet = true; }
+            else if (k.includes('待機中ウォームアップ')) { parsedDet.idleWarmup = parseOnOffBoolean(v, true); foundDet = true; }
+          }
+          if (foundDet) {
+            result.detectionSettings = normalizeDetectionSettings(parsedDet);
+            result.settings = { ...(result.settings || {}), detectionSettings: result.detectionSettings };
+          }
+        }
+
+        // Check for スキップ・再試行設定 sheet (or combined fallback scan across non-post sheets)
+        const retryCandidateNames: string[] = [];
+        const rsExact = wb.SheetNames.find((name) => isRetrySkipSettingsSheetName(name));
+        if (rsExact) retryCandidateNames.push(rsExact);
+        if (detSheetName && !retryCandidateNames.includes(detSheetName)) retryCandidateNames.push(detSheetName);
+        for (const sName of wb.SheetNames) {
+          if (!retryCandidateNames.includes(sName) && isSystemSheetName(sName)) {
+            retryCandidateNames.push(sName);
+          }
+        }
+        for (const sName of retryCandidateNames) {
+          const wsRs = wb.Sheets[sName];
+          const rawRows = XLSX.utils.sheet_to_json<any[]>(wsRs, { header: 1 });
+          const parsedRs: Partial<RetrySkipSettingsConfig> = {};
+          let foundRs = false;
+          const parseNum = (raw: any, defVal: number, isInt: boolean): number => {
+            if (typeof raw === 'number' && !Number.isNaN(raw)) return isInt ? Math.floor(raw) : raw;
+            const m = String(raw ?? '').normalize('NFKC').match(/\d+(?:\.\d+)?/);
+            if (!m) return defVal;
+            const num = Number(m[0]);
+            return Number.isNaN(num) ? defVal : isInt ? Math.floor(num) : num;
+          };
+          for (const row of rawRows) {
+            if (!row || row.length < 2) continue;
+            const k = String(row[0] ?? '').normalize('NFKC').trim();
+            const v = row[1];
+            if (!k) continue;
+            if (k.includes('同一AI再試行回数')) {
+              parsedRs.sameAiRetryCount = Math.max(1, parseNum(v, 3, true));
+              foundRs = true;
+            } else if (k.includes('同一AI再試行')) {
+              parsedRs.sameAiRetry = parseOnOffBoolean(v, true);
+              foundRs = true;
+            } else if (k.includes('スキップ時待機時間最小') || (k.includes('待機時間') && k.includes('最小'))) {
+              parsedRs.skipWaitMinMinutes = Math.max(0, parseNum(v, 0, false));
+              foundRs = true;
+            } else if (k.includes('スキップ時待機時間最大') || (k.includes('待機時間') && k.includes('最大'))) {
+              parsedRs.skipWaitMaxMinutes = Math.max(0, parseNum(v, 0, false));
+              foundRs = true;
+            } else if (k.includes('スキップ時DB登録') || k.includes('DB登録')) {
+              parsedRs.registerSkipDb = parseOnOffBoolean(v, false);
+              foundRs = true;
+            } else if (k.includes('AI出力NG語句チェック') || k.includes('NG語句チェック')) {
+              parsedRs.aiNgCheck = parseOnOffBoolean(v, true);
+              foundRs = true;
+            }
+          }
+          if (foundRs) {
+            result.retrySkipSettings = normalizeRetrySkipSettings(parsedRs);
+            result.settings = { ...(result.settings || {}), retrySkipSettings: result.retrySkipSettings };
+            break;
           }
         }
 

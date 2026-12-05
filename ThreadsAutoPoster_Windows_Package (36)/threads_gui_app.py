@@ -19,6 +19,9 @@ import random
 import re
 import threading
 import unicodedata
+import socket
+import sqlite3
+import hashlib
 from datetime import datetime, timedelta
 
 # EXE実行時とPythonスクリプト実行時の基準ディレクトリを自動判別
@@ -290,6 +293,47 @@ def _is_auto_delete_sheet_name(sname):
     )
 
 
+def _is_ai_ng_words_sheet_name(sname):
+    """『AI出力NG語句』シートかどうか判定"""
+    s = str(sname or "").strip()
+    if not s:
+        return False
+    ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
+    return (
+        ns in {"ai出力ng語句", "ai出力ng", "ng語句", "aingwords", "ngwords", "ainglist"}
+        or "ai出力ng語句" in ns
+        or ("ng語句" in ns and "ai" in ns)
+    )
+
+
+def _is_detection_settings_sheet_name(sname):
+    """『検知・ログアウト対策設定』シートかどうか判定"""
+    s = str(sname or "").strip()
+    if not s:
+        return False
+    ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
+    return (
+        ns in {"検知ログアウト対策設定", "検知対策設定", "ログアウト対策設定", "検知ログアウト対策", "detectionsettings", "antidetectionsettings"}
+        or "検知ログアウト対策" in ns
+        or "detectionsetting" in ns
+    )
+
+
+def _is_retry_skip_settings_sheet_name(sname):
+    """『スキップ・再試行設定』シートかどうか判定"""
+    s = str(sname or "").strip()
+    if not s:
+        return False
+    ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
+    return (
+        ns in {"スキップ再試行設定", "リトライスキップ設定", "スキップリトライ設定", "再試行スキップ設定", "スキップ時動作設定", "retryskipsettings", "skipretrysettings"}
+        or "スキップ再試行" in ns
+        or "リトライスキップ" in ns
+        or "skipretry" in ns
+        or "retryskip" in ns
+    )
+
+
 def _is_system_sheet_name(sname, ws=None):
     s = str(sname or "").strip()
     sl = s.lower()
@@ -302,6 +346,8 @@ def _is_system_sheet_name(sname, ws=None):
     if any(k in sl for k in ["アカウント情報", "accountinfo", "account_info"]):
         return True
     if _is_auto_delete_sheet_name(s):
+        return True
+    if _is_ai_ng_words_sheet_name(s) or _is_detection_settings_sheet_name(s) or _is_retry_skip_settings_sheet_name(s):
         return True
     exact_sys = {"設定", "基本設定", "テーマ設定", "アカウント設定", "config", "setting", "settings", "themesetting", "themeconfig"}
     if sl in exact_sys or "設計" in s:
@@ -322,7 +368,10 @@ def _is_system_sheet_name(sname, ws=None):
                 rows = list(ws.iter_rows(max_row=15, values_only=True))
                 if _find_post_header_row_in_sheet(rows) is not None:
                     return False
-                if any("自動削除アクション" in str(c or "") for r in rows[:5] for c in (r or [])):
+                if any(
+                    any(sig in str(c or "") for sig in ("自動削除アクション", "検知対策項目", "スキップ・再試行項目", "NG語句（AI出力"))
+                    for r in rows[:5] for c in (r or [])
+                ):
                     return True
             except Exception:
                 pass
@@ -330,7 +379,10 @@ def _is_system_sheet_name(sname, ws=None):
     if ws is not None:
         try:
             rows = list(ws.iter_rows(max_row=4, values_only=True))
-            if any("自動削除アクション" in str(c or "") for r in rows for c in (r or [])):
+            if any(
+                any(sig in str(c or "") for sig in ("自動削除アクション", "検知対策項目", "スキップ・再試行項目", "NG語句（AI出力"))
+                for r in rows for c in (r or [])
+            ):
                 return True
         except Exception:
             pass
@@ -2377,10 +2429,11 @@ def _terminate_chrome_pids(pids, wait_sec=3.0):
     time.sleep(min(1.5, max(0.3, wait_sec)))
 
 
-def safe_launch_persistent_context(p, profile_dir, headless=False, log_func=print, proxy_str=""):
+def safe_launch_persistent_context(p, profile_dir, headless=False, log_func=print, proxy_str="", stealth_enabled=True):
     """
     SingletonLock等のブラウザ残骸を自動クリーンアップし、安定してChromeを起動します。
     【提案4】端末指紋を維持し、プロキシ設定(任意)やPC間移行時のWindows DPAPI自動再バインドに対応します。
+    stealth_enabled=True 時: Asia/Tokyoタイムゾーン固定・WebDriver痕跡隠し・WebRTCのIP漏れ防止・画面サイズ維持を実施します。
     """
     os.makedirs(profile_dir, exist_ok=True)
     _cleanup_profile_locks(profile_dir)
@@ -2404,6 +2457,11 @@ def safe_launch_persistent_context(p, profile_dir, headless=False, log_func=prin
         "--disable-session-crashed-bubble",
         "--hide-crash-restore-bubble"
     ]
+    if stealth_enabled:
+        args.extend([
+            "--enforce-webrtc-ip-permission-check",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ])
     if sys.platform != "win32":
         args.append("--no-sandbox")
 
@@ -2424,15 +2482,18 @@ def safe_launch_persistent_context(p, profile_dir, headless=False, log_func=prin
         try:
             launch_kwargs = dict(
                 user_data_dir=profile_dir,
-                headless=headless,
+                headless=bool(headless),
                 channel="chrome",
                 locale=fp.get("locale", "ja-JP"),
-                timezone_id=fp.get("timezone_id", "Asia/Tokyo"),
-                viewport=fp.get("viewport", {"width": 1280, "height": 850}),
-                color_scheme=fp.get("color_scheme", "light"),
                 args=args,
-                ignore_default_args=["--enable-automation"]
             )
+            if stealth_enabled:
+                launch_kwargs["timezone_id"] = fp.get("timezone_id", "Asia/Tokyo")
+                launch_kwargs["viewport"] = fp.get("viewport", {"width": 1280, "height": 850})
+                launch_kwargs["color_scheme"] = fp.get("color_scheme", "light")
+                launch_kwargs["ignore_default_args"] = ["--enable-automation"]
+            else:
+                launch_kwargs["viewport"] = None
             if proxy_cfg:
                 launch_kwargs["proxy"] = proxy_cfg
 
@@ -2447,12 +2508,13 @@ def safe_launch_persistent_context(p, profile_dir, headless=False, log_func=prin
                 else:
                     raise
 
-            try:
-                context.add_init_script("""
-                    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                """)
-            except Exception:
-                pass
+            if stealth_enabled:
+                try:
+                    context.add_init_script("""
+                        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+                    """)
+                except Exception:
+                    pass
 
             restore_portable_session_if_needed(context, profile_dir, os.path.basename(profile_dir), log_func=log_func)
             return context
@@ -5568,6 +5630,1126 @@ def save_auto_delete_settings_to_xlsx(filepath, settings_dict):
     except Exception as e:
         print(f"[WARN] 自動削除設定書き込みエラー: {e}")
         return False
+
+
+# ============================================================
+# 🚫 AI出力NG語句 / 🛡️ 検知・ログアウト対策設定 / 🔁 スキップ・再試行設定
+# ============================================================
+AI_NG_WORDS_SHEET_NAME = "AI出力NG語句"
+AI_NG_WORDS_HEADERS = [
+    "NG語句（AI出力に含まれたらスキップ）",
+    "有効(1=ON/0=OFF)",
+    "メモ・備考",
+]
+DEFAULT_AI_NG_WORDS = [
+    {"phrase": "この投稿者に向けて", "enabled": True, "memo": "AI作成拒否の定型前置き"},
+    {"phrase": "作成することはできません", "enabled": True, "memo": "AI作成拒否文"},
+    {"phrase": "できかねます", "enabled": True, "memo": "AI拒否表現"},
+    {"phrase": "成人確認を徹底し", "enabled": True, "memo": "AI倫理ガイドライン定型文"},
+    {"phrase": "法令順守について事実だけを明示", "enabled": True, "memo": "AI倫理ガイドライン定型文"},
+    {"phrase": "お応えできません", "enabled": True, "memo": "AIリクエスト拒否"},
+    {"phrase": "控えさせていただきます", "enabled": True, "memo": "AI作成拒否表現"},
+    {"phrase": "ポリシーに反する", "enabled": True, "memo": "AIポリシー違反警告"},
+    {"phrase": "ガイドラインに違反", "enabled": True, "memo": "AIガイドライン警告"},
+    {"phrase": "I cannot create", "enabled": True, "memo": "英語AI作成拒否"},
+    {"phrase": "I'm sorry, but", "enabled": True, "memo": "英語AI拒否前置き"},
+]
+
+DETECTION_SETTINGS_SHEET_NAME = "検知・ログアウト対策設定"
+DETECTION_SETTINGS_BANNER = "【検知・ログアウト対策設定（ブラウザ環境＆ウォームアップ）】"
+DETECTION_SETTINGS_HEADERS = ["検知対策項目", "設定値 (1=ON/0=OFF)", "機能の説明・動作仕様"]
+DETECTION_SETTING_DEFS = [
+    {
+        "key": "show_browser",
+        "label": "画面表示(1=ON/0=OFF)",
+        "default": True,
+        "description": "ブラウザ画面を表示して操作する設定です。1=ON: 通常のChrome画面を表示（人間らしい操作に見え、Bot検知・再ログイン要求対策に推奨） / 0=OFF: 画面を出さず裏で動作（軽量ですが検知リスクが上がります）",
+    },
+    {
+        "key": "concurrent_guard",
+        "label": "同時稼働ガード(1=ON/0=OFF)",
+        "default": True,
+        "description": "同じアカウントの二重起動・他PCとの同時稼働を防ぐ機能です。1=ON: 同一PCでの重複起動や共有フォルダ経由の別PC同時ログインを自動ブロックし、強制ログアウトやロックを防止 / 0=OFF: 競合チェックを行わず起動",
+    },
+    {
+        "key": "stealth_consistency",
+        "label": "ステルス・環境整合(1=ON/0=OFF)",
+        "default": True,
+        "description": "Threads側の自動化検知・環境不一致ログアウトを防ぐ保護機能です。1=ON: タイムゾーンを日本(Asia/Tokyo)に固定し、WebDriver痕跡隠し・WebRTCのIP漏れ防止・アカウントごとの自然な画面サイズ維持を実施 / 0=OFF: 標準ブラウザ設定",
+    },
+    {
+        "key": "startup_warmup",
+        "label": "起動時ウォームアップ(1=ON/0=OFF)",
+        "default": True,
+        "description": "アプリ（ブラウザ）起動・アカウント切替直後にホームタイムラインを人間のように閲覧・スクロールする慣らし運転機能です（通常約5〜8秒 / 別PC移行ZIP直後は約10〜15秒）。1=ON: 起動直後に自動でタイムライン閲覧し、いきなり投稿して起きるログイン要求を防止（推奨） / 0=OFF: 起動時の閲覧をスキップ",
+    },
+    {
+        "key": "idle_warmup",
+        "label": "待機中ウォームアップ(1=ON/0=OFF)",
+        "default": True,
+        "description": "ターゲット間のランダム待機中（8秒以上の待機時）にホームタイムラインを自然に閲覧・スクロールする慣らし運転機能です。1=ON: 待機時間を増やさず本来の待機枠の中でタイムラインを閲覧し、人間らしい操作リズムを維持（推奨） / 0=OFF: 待機のみ実施",
+    },
+]
+DEFAULT_DETECTION_SETTINGS = {d["key"]: bool(d["default"]) for d in DETECTION_SETTING_DEFS}
+
+RETRY_SKIP_SETTINGS_SHEET_NAME = "スキップ・再試行設定"
+RETRY_SKIP_SETTINGS_BANNER = "【AI生成・スキップ時動作設定（再試行回数・スキップ時待機時間・DB登録）】"
+RETRY_SKIP_SETTINGS_HEADERS = ["スキップ・再試行項目", "設定値", "機能の説明・動作仕様"]
+RETRY_SKIP_SETTING_DEFS = [
+    {
+        "key": "same_ai_retry",
+        "label": "生成不可時・同一AI再試行(1=ON/0=OFF)",
+        "kind": "bool",
+        "default": True,
+        "description": "AIが生成拒否・空欄・エラーを返した際、スキップする前に同じAIへ再送信するか設定します。1=ON: 下の「同一AI再試行回数」まで再試行して不可ならスキップ（推奨） / 0=OFF: 再試行せず1回で即スキップ",
+    },
+    {
+        "key": "same_ai_retry_count",
+        "label": "同一AI再試行回数(回)",
+        "kind": "int",
+        "default": 3,
+        "description": "上の「同一AI再試行」が1=ONの時、同じAIへ最大何回まで文章を投げて生成できなければスキップするか指定します（初期値: 3回 / 3回連続で生成不可の場合のみスキップ）",
+    },
+    {
+        "key": "skip_wait_min_minutes",
+        "label": "スキップ時待機時間最小(分)",
+        "kind": "float",
+        "default": 0,
+        "description": "ターゲットをスキップした後に次のターゲットへ進むまでの最短待機時間（分単位）です。0=待機なしで即次へ（例: 1〜3分なら「1」を入力 / 小数0.5分=30秒も指定可）",
+    },
+    {
+        "key": "skip_wait_max_minutes",
+        "label": "スキップ時待機時間最大(分)",
+        "kind": "float",
+        "default": 0,
+        "description": "ターゲットをスキップした後に次のターゲットへ進むまでの最長待機時間（分単位）です。最小〜最大の間でランダム待機します（最小・最大とも0なら待機なしで即次へ）",
+    },
+    {
+        "key": "register_skip_db",
+        "label": "スキップ時DB登録(1=ON/0=OFF)",
+        "kind": "bool",
+        "default": False,
+        "description": "ターゲットをスキップした際、重複防止DBへ履歴登録するか指定します。0=OFF: DB登録しない（初期値・次回以降も対象として再試行可） / 1=ON: スキップ対象もDB登録して以後の巡回から除外",
+    },
+    {
+        "key": "ai_ng_check",
+        "label": "AI出力NG語句チェック(1=ON/0=OFF)",
+        "kind": "bool",
+        "default": True,
+        "is_pink": True,
+        "description": "AIが生成した文章に「AI出力NG語句」シートで有効(1=ON)になっている語句が含まれていた場合、送信せずスキップします（同一AI再試行ON時は指定回数再試行後にスキップ）。",
+    },
+]
+DEFAULT_RETRY_SKIP_SETTINGS = {d["key"]: d["default"] for d in RETRY_SKIP_SETTING_DEFS}
+
+
+def _format_on_off_label(val):
+    return "1=ON" if _parse_auto_delete_bool(val) else "0=OFF"
+
+
+def _fmt_clean_number(val):
+    try:
+        f = float(val)
+        if f < 0:
+            f = 0.0
+        if f.is_integer():
+            return int(f)
+        return round(f, 2)
+    except Exception:
+        return 0
+
+
+def _read_wb_readonly_bytes(filepath):
+    if not filepath or not os.path.exists(filepath):
+        return None
+    import io
+    for attempt in range(3):
+        try:
+            with open(filepath, "rb") as f_in:
+                raw_b = f_in.read()
+            return openpyxl.load_workbook(io.BytesIO(raw_b), data_only=True)
+        except Exception:
+            if attempt < 2:
+                time.sleep(0.2)
+            else:
+                try:
+                    return openpyxl.load_workbook(filepath, data_only=True)
+                except Exception:
+                    return None
+    return None
+
+
+def _match_detection_key(raw_label):
+    s = unicodedata.normalize("NFKC", str(raw_label or "")).strip()
+    if not s:
+        return None
+    base = s.split("(")[0].strip()
+    if "画面表示" in base or "headless" in s.lower():
+        return "show_browser"
+    if "同時稼働ガード" in base or "二重起動" in s or "concurrent" in s.lower():
+        return "concurrent_guard"
+    if "ステルス" in base or "環境整合" in base or "webrtc" in s.lower():
+        return "stealth_consistency"
+    if "起動時ウォームアップ" in base or ("起動時" in s and "ウォーム" in s):
+        return "startup_warmup"
+    if "待機中ウォームアップ" in base or ("待機中" in s and "ウォーム" in s):
+        return "idle_warmup"
+    return None
+
+
+def _match_retry_skip_key(raw_label):
+    s = unicodedata.normalize("NFKC", str(raw_label or "")).strip()
+    if not s:
+        return None
+    base = s.split("(")[0].strip()
+    if "生成不可時" in base or "同一AI再試行(" in s or (base == "同一AI再試行"):
+        return "same_ai_retry"
+    if "同一AI再試行回数" in base or ("再試行回数" in base):
+        return "same_ai_retry_count"
+    if "スキップ時待機時間最小" in base or ("スキップ" in s and "最小" in s):
+        return "skip_wait_min_minutes"
+    if "スキップ時待機時間最大" in base or ("スキップ" in s and "最大" in s):
+        return "skip_wait_max_minutes"
+    if "スキップ時DB登録" in base or ("DB登録" in base and "スキップ" in s):
+        return "register_skip_db"
+    if "AI出力NG語句チェック" in base or "NG語句チェック" in base:
+        return "ai_ng_check"
+    return None
+
+
+def normalize_detection_settings(raw_cfg):
+    out = dict(DEFAULT_DETECTION_SETTINGS)
+    if isinstance(raw_cfg, dict):
+        for k in DEFAULT_DETECTION_SETTINGS:
+            if k in raw_cfg:
+                out[k] = _parse_auto_delete_bool(raw_cfg.get(k))
+    return out
+
+
+def normalize_retry_skip_settings(raw_cfg):
+    out = dict(DEFAULT_RETRY_SKIP_SETTINGS)
+    if isinstance(raw_cfg, dict):
+        if "same_ai_retry" in raw_cfg:
+            out["same_ai_retry"] = _parse_auto_delete_bool(raw_cfg.get("same_ai_retry"))
+        if "same_ai_retry_count" in raw_cfg:
+            cnt_v = _parse_auto_delete_num(raw_cfg.get("same_ai_retry_count"), 3, allow_float=False)
+            out["same_ai_retry_count"] = max(1, min(20, int(cnt_v)))
+        if "skip_wait_min_minutes" in raw_cfg:
+            out["skip_wait_min_minutes"] = _fmt_clean_number(
+                _parse_auto_delete_num(raw_cfg.get("skip_wait_min_minutes"), 0, allow_float=True)
+            )
+        if "skip_wait_max_minutes" in raw_cfg:
+            out["skip_wait_max_minutes"] = _fmt_clean_number(
+                _parse_auto_delete_num(raw_cfg.get("skip_wait_max_minutes"), 0, allow_float=True)
+            )
+        if float(out["skip_wait_max_minutes"]) < float(out["skip_wait_min_minutes"]):
+            out["skip_wait_max_minutes"] = out["skip_wait_min_minutes"]
+        if "register_skip_db" in raw_cfg:
+            out["register_skip_db"] = _parse_auto_delete_bool(raw_cfg.get("register_skip_db"))
+        if "ai_ng_check" in raw_cfg:
+            out["ai_ng_check"] = _parse_auto_delete_bool(raw_cfg.get("ai_ng_check"))
+    return out
+
+
+def format_detection_summary(cfg):
+    c = normalize_detection_settings(cfg)
+    lbls = [
+        f"画面表示:{'ON' if c['show_browser'] else 'OFF'}",
+        f"同時ガード:{'ON' if c['concurrent_guard'] else 'OFF'}",
+        f"ステルス:{'ON' if c['stealth_consistency'] else 'OFF'}",
+        f"起動ウォーム:{'ON' if c['startup_warmup'] else 'OFF'}",
+        f"待機ウォーム:{'ON' if c['idle_warmup'] else 'OFF'}",
+    ]
+    return " / ".join(lbls)
+
+
+def format_retry_skip_summary(cfg):
+    c = normalize_retry_skip_settings(cfg)
+    r_txt = f"同一AI再試行:ON({c['same_ai_retry_count']}回)" if c["same_ai_retry"] else "同一AI再試行:OFF"
+    w_min, w_max = c["skip_wait_min_minutes"], c["skip_wait_max_minutes"]
+    w_txt = "0分" if (float(w_min) == 0 and float(w_max) == 0) else f"{w_min}〜{w_max}分"
+    db_txt = "ON" if c["register_skip_db"] else "OFF"
+    ng_txt = "ON" if c["ai_ng_check"] else "OFF"
+    return f"{r_txt} / スキップ待機:{w_txt} / DB登録:{db_txt} / NG語句チェック:{ng_txt}"
+
+
+def style_ai_ng_words_worksheet(ws, write_default_headers=False):
+    """『AI出力NG語句』シートをスクリーンショットデザインに整形（既存値は上書きしない）"""
+    try:
+        from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
+        try:
+            if getattr(ws, "views", None) and getattr(ws.views, "sheetView", None):
+                ws.views.sheetView[0].showGridLines = True
+        except Exception:
+            pass
+        ws.freeze_panes = "A2"
+        ws.column_dimensions["A"].width = 38
+        ws.column_dimensions["B"].width = 20
+        ws.column_dimensions["C"].width = 34
+
+        hdr_fill = PatternFill("solid", start_color="881337", end_color="881337")
+        odd_fill = PatternFill("solid", start_color="FFFFFF", end_color="FFFFFF")
+        even_fill = PatternFill("solid", start_color="FFF1F2", end_color="FFF1F2")
+        thin_hdr = Side(style="thin", color="4C0519")
+        thin_data = Side(style="thin", color="E2E8F0")
+        b_hdr = Border(left=thin_hdr, right=thin_hdr, top=thin_hdr, bottom=thin_hdr)
+        b_data = Border(left=thin_data, right=thin_data, top=thin_data, bottom=thin_data)
+
+        f_hdr = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+        f_txt = Font(name="Meiryo UI", size=10, bold=False, color="0F172A")
+        f_val = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+        f_memo = Font(name="Meiryo UI", size=10, bold=False, color="334155")
+
+        ws.row_dimensions[1].height = 28
+        for c_i, h_lbl in enumerate(AI_NG_WORDS_HEADERS, start=1):
+            c = ws.cell(row=1, column=c_i)
+            if write_default_headers and not str(c.value or "").strip():
+                c.value = h_lbl
+            if _is_standard_or_empty_fill(c):
+                c.fill = hdr_fill
+            c.font = f_hdr
+            c.border = b_hdr
+            c.alignment = Alignment(horizontal="center" if c_i == 2 else "left", vertical="middle", wrap_text=True)
+
+        max_r = max(ws.max_row or 1, len(DEFAULT_AI_NG_WORDS) + 4)
+        for r_i in range(2, max_r + 1):
+            ws.row_dimensions[r_i].height = 24
+            r_fill = odd_fill if (r_i % 2 == 0) else even_fill
+            for c_i in range(1, 4):
+                cell = ws.cell(row=r_i, column=c_i)
+                cell.border = b_data
+                if _is_standard_or_empty_fill(cell):
+                    cell.fill = r_fill
+                if c_i == 2:
+                    cell.font = f_val
+                    cell.alignment = Alignment(horizontal="center", vertical="middle")
+                elif c_i == 3:
+                    cell.font = f_memo
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+                else:
+                    cell.font = f_txt
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+    except Exception:
+        pass
+
+
+def ensure_ai_ng_words_sheet_in_wb(wb, preserve_existing=True):
+    """ブック内に『AI出力NG語句』シートがなければ初期データ付きで新規作成。既存シートは上書きしない"""
+    ws = None
+    for sname in wb.sheetnames:
+        if _is_ai_ng_words_sheet_name(sname):
+            ws = wb[sname]
+            break
+    if ws is None:
+        ws = wb.create_sheet(title=AI_NG_WORDS_SHEET_NAME)
+        for c_i, h_lbl in enumerate(AI_NG_WORDS_HEADERS, start=1):
+            ws.cell(row=1, column=c_i, value=h_lbl)
+        for idx, item in enumerate(DEFAULT_AI_NG_WORDS, start=2):
+            ws.cell(row=idx, column=1, value=item["phrase"])
+            ws.cell(row=idx, column=2, value=_format_on_off_label(item["enabled"]))
+            ws.cell(row=idx, column=3, value=item["memo"])
+        style_ai_ng_words_worksheet(ws, write_default_headers=True)
+        return ws, True
+    if not preserve_existing:
+        style_ai_ng_words_worksheet(ws, write_default_headers=False)
+    return ws, False
+
+
+def read_ai_ng_words_from_xlsx(filepath):
+    """『AI出力NG語句』シートからNG語句リストを読み込む（シート未作成時は初期値を返す）"""
+    wb = _read_wb_readonly_bytes(filepath)
+    if wb is None:
+        return [dict(it) for it in DEFAULT_AI_NG_WORDS]
+    try:
+        ws = None
+        for sname in wb.sheetnames:
+            if _is_ai_ng_words_sheet_name(sname):
+                ws = wb[sname]
+                break
+        if ws is None:
+            return [dict(it) for it in DEFAULT_AI_NG_WORDS]
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            return [dict(it) for it in DEFAULT_AI_NG_WORDS]
+        hdr_idx = 0
+        p_col, en_col, m_col = 0, 1, 2
+        for r_i, r_vals in enumerate(rows[:10]):
+            strs = [unicodedata.normalize("NFKC", str(c or "")).strip() for c in (r_vals or ())]
+            if any("NG語句" in s for s in strs):
+                hdr_idx = r_i
+                for ci, hs in enumerate(strs):
+                    if "NG語句" in hs:
+                        p_col = ci
+                    elif "有効" in hs or "ON" in hs.upper():
+                        en_col = ci
+                    elif "メモ" in hs or "備考" in hs:
+                        m_col = ci
+                break
+        items = []
+        for r_vals in rows[hdr_idx + 1:]:
+            if not r_vals:
+                continue
+            phrase = str(r_vals[p_col] if p_col < len(r_vals) else "" or "").strip()
+            if not phrase or phrase.lower() in ("none", "nan"):
+                continue
+            en_raw = r_vals[en_col] if en_col < len(r_vals) else "1=ON"
+            memo_raw = str(r_vals[m_col] if (m_col < len(r_vals) and r_vals[m_col] is not None) else "").strip()
+            items.append({
+                "phrase": phrase,
+                "enabled": True if en_raw is None or str(en_raw).strip() == "" else _parse_auto_delete_bool(en_raw),
+                "memo": memo_raw,
+            })
+        return items
+    except Exception:
+        return [dict(it) for it in DEFAULT_AI_NG_WORDS]
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+
+
+def save_ai_ng_words_to_xlsx(filepath, ng_items):
+    """<アカウント名>.xlsx の『AI出力NG語句』シートへNG語句一覧を保存する"""
+    if not filepath or not os.path.exists(filepath):
+        return False
+    try:
+        wb = openpyxl.load_workbook(filepath)
+        ws, _ = ensure_ai_ng_words_sheet_in_wb(wb, preserve_existing=True)
+        for c_i, h_lbl in enumerate(AI_NG_WORDS_HEADERS, start=1):
+            if not str(ws.cell(row=1, column=c_i).value or "").strip():
+                ws.cell(row=1, column=c_i, value=h_lbl)
+        clean_items = []
+        for it in (ng_items or []):
+            p = str(it.get("phrase") or "").strip()
+            if not p:
+                continue
+            clean_items.append({
+                "phrase": p,
+                "enabled": _parse_auto_delete_bool(it.get("enabled", True)),
+                "memo": str(it.get("memo") or "").strip(),
+            })
+        old_max = max(ws.max_row or 2, len(clean_items) + 4)
+        for r_i in range(2, old_max + 1):
+            idx = r_i - 2
+            if idx < len(clean_items):
+                ws.cell(row=r_i, column=1, value=clean_items[idx]["phrase"])
+                ws.cell(row=r_i, column=2, value=_format_on_off_label(clean_items[idx]["enabled"]))
+                ws.cell(row=r_i, column=3, value=clean_items[idx]["memo"])
+            else:
+                ws.cell(row=r_i, column=1, value=None)
+                ws.cell(row=r_i, column=2, value=None)
+                ws.cell(row=r_i, column=3, value=None)
+        style_ai_ng_words_worksheet(ws, write_default_headers=False)
+        wb.save(filepath)
+        wb.close()
+        return True
+    except Exception as e:
+        print(f"[WARN] AI出力NG語句書き込みエラー: {e}")
+        return False
+
+
+def style_detection_settings_worksheet(ws, write_default_headers=False):
+    """『検知・ログアウト対策設定』シートをスクリーンショット準拠デザインに整形"""
+    try:
+        from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
+        try:
+            if getattr(ws, "views", None) and getattr(ws.views, "sheetView", None):
+                ws.views.sheetView[0].showGridLines = True
+        except Exception:
+            pass
+        ws.freeze_panes = "A3"
+        ws.column_dimensions["A"].width = 32
+        ws.column_dimensions["B"].width = 22
+        ws.column_dimensions["C"].width = 96
+
+        banner_fill = PatternFill("solid", start_color="1E1B4B", end_color="1E1B4B")
+        val_hdr_fill = PatternFill("solid", start_color="312E81", end_color="312E81")
+        lbl_fill = PatternFill("solid", start_color="EDE9FE", end_color="EDE9FE")
+        white_fill = PatternFill("solid", start_color="FFFFFF", end_color="FFFFFF")
+
+        thin_hdr = Side(style="thin", color="1E1B4B")
+        thin_data = Side(style="thin", color="CBD5E1")
+        b_hdr = Border(left=thin_hdr, right=thin_hdr, top=thin_hdr, bottom=thin_hdr)
+        b_data = Border(left=thin_data, right=thin_data, top=thin_data, bottom=thin_data)
+
+        f_hdr = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+        f_lbl = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+        f_val = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+        f_desc = Font(name="Meiryo UI", size=9, bold=False, color="334155")
+
+        try:
+            if not any(str(rng) == "A1:C1" for rng in ws.merged_cells.ranges):
+                ws.merge_cells("A1:C1")
+        except Exception:
+            pass
+        ws.row_dimensions[1].height = 26
+        if write_default_headers or not str(ws.cell(row=1, column=1).value or "").strip():
+            ws.cell(row=1, column=1, value=DETECTION_SETTINGS_BANNER)
+        for c_i in range(1, 4):
+            c1 = ws.cell(row=1, column=c_i)
+            if _is_standard_or_empty_fill(c1):
+                c1.fill = banner_fill
+            c1.font = f_hdr
+            c1.border = b_hdr
+            c1.alignment = Alignment(horizontal="left", vertical="middle")
+
+        ws.row_dimensions[2].height = 26
+        for c_i, h_lbl in enumerate(DETECTION_SETTINGS_HEADERS, start=1):
+            c2 = ws.cell(row=2, column=c_i)
+            if write_default_headers and not str(c2.value or "").strip():
+                c2.value = h_lbl
+            if _is_standard_or_empty_fill(c2):
+                c2.fill = val_hdr_fill if c_i == 2 else banner_fill
+            c2.font = f_hdr
+            c2.border = b_hdr
+            c2.alignment = Alignment(horizontal="center" if c_i == 2 else "left", vertical="middle", wrap_text=True)
+
+        max_r = max(ws.max_row or 7, 2 + len(DETECTION_SETTING_DEFS))
+        for r_i in range(3, max_r + 1):
+            lbl_v = str(ws.cell(row=r_i, column=1).value or "")
+            if not lbl_v and r_i > 2 + len(DETECTION_SETTING_DEFS):
+                continue
+            desc_v = str(ws.cell(row=r_i, column=3).value or "")
+            ws.row_dimensions[r_i].height = max(44, min(72, 22 + max(1, len(desc_v) // 60) * 14))
+            for c_i in range(1, 4):
+                cell = ws.cell(row=r_i, column=c_i)
+                cell.border = b_data
+                if c_i == 1:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = lbl_fill
+                    cell.font = f_lbl
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+                elif c_i == 2:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = white_fill
+                    cell.font = f_val
+                    cell.alignment = Alignment(horizontal="center", vertical="middle")
+                else:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = white_fill
+                    cell.font = f_desc
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+    except Exception:
+        pass
+
+
+def ensure_detection_settings_sheet_in_wb(wb, preserve_existing=True):
+    """ブック内に『検知・ログアウト対策設定』シートがなければ作成（既存値不変）"""
+    ws = None
+    for sname in wb.sheetnames:
+        if _is_detection_settings_sheet_name(sname):
+            ws = wb[sname]
+            break
+    if ws is None:
+        ws = wb.create_sheet(title=DETECTION_SETTINGS_SHEET_NAME)
+        ws.cell(row=1, column=1, value=DETECTION_SETTINGS_BANNER)
+        for c_i, h_lbl in enumerate(DETECTION_SETTINGS_HEADERS, start=1):
+            ws.cell(row=2, column=c_i, value=h_lbl)
+        for idx, d in enumerate(DETECTION_SETTING_DEFS, start=3):
+            ws.cell(row=idx, column=1, value=d["label"])
+            ws.cell(row=idx, column=2, value=_format_on_off_label(d["default"]))
+            ws.cell(row=idx, column=3, value=d["description"])
+        style_detection_settings_worksheet(ws, write_default_headers=True)
+        return ws, True
+
+    rows = list(ws.iter_rows(max_row=25, values_only=True))
+    existing_keys = set()
+    for r in rows:
+        if r:
+            k = _match_detection_key(r[0] if len(r) > 0 else "")
+            if k:
+                existing_keys.add(k)
+    if preserve_existing and len(existing_keys) >= len(DETECTION_SETTING_DEFS):
+        return ws, False
+
+    added = False
+    next_r = max((ws.max_row or 2), 2) + 1
+    for d in DETECTION_SETTING_DEFS:
+        if d["key"] in existing_keys:
+            continue
+        ws.cell(row=next_r, column=1, value=d["label"])
+        ws.cell(row=next_r, column=2, value=_format_on_off_label(d["default"]))
+        ws.cell(row=next_r, column=3, value=d["description"])
+        next_r += 1
+        added = True
+    if added or not preserve_existing:
+        style_detection_settings_worksheet(ws, write_default_headers=False)
+    return ws, added
+
+
+def read_detection_settings_from_xlsx(filepath):
+    """『検知・ログアウト対策設定』シートを読み取る"""
+    res = dict(DEFAULT_DETECTION_SETTINGS)
+    wb = _read_wb_readonly_bytes(filepath)
+    if wb is None:
+        return res
+    try:
+        ws = None
+        for sname in wb.sheetnames:
+            if _is_detection_settings_sheet_name(sname):
+                ws = wb[sname]
+                break
+        if ws is None:
+            for sname in wb.sheetnames:
+                ws_c = wb[sname]
+                for r in ws_c.iter_rows(max_row=15, values_only=True):
+                    if r and any("検知対策項目" in str(c or "") or "検知・ログアウト対策設定" in str(c or "") for c in r):
+                        ws = ws_c
+                        break
+                if ws is not None:
+                    break
+        if ws is None:
+            return res
+        rows = list(ws.iter_rows(max_row=40, values_only=True))
+        for r in rows:
+            if not r or len(r) < 2:
+                continue
+            key = _match_detection_key(r[0])
+            if key:
+                res[key] = _parse_auto_delete_bool(r[1])
+        return normalize_detection_settings(res)
+    except Exception:
+        return res
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+
+
+def save_detection_settings_to_xlsx(filepath, cfg_dict):
+    """<アカウント名>.xlsx の『検知・ログアウト対策設定』シートへ保存する"""
+    if not filepath or not os.path.exists(filepath):
+        return False
+    try:
+        wb = openpyxl.load_workbook(filepath)
+        ws, _ = ensure_detection_settings_sheet_in_wb(wb, preserve_existing=True)
+        norm = normalize_detection_settings(cfg_dict)
+        key_to_row = {}
+        for r_i in range(1, (ws.max_row or 2) + 1):
+            k = _match_detection_key(ws.cell(row=r_i, column=1).value)
+            if k:
+                key_to_row[k] = r_i
+        for idx, d in enumerate(DETECTION_SETTING_DEFS, start=3):
+            t_r = key_to_row.get(d["key"])
+            if t_r is None:
+                t_r = idx
+                ws.cell(row=t_r, column=1, value=d["label"])
+                ws.cell(row=t_r, column=3, value=d["description"])
+            elif not str(ws.cell(row=t_r, column=3).value or "").strip():
+                ws.cell(row=t_r, column=3, value=d["description"])
+            ws.cell(row=t_r, column=2, value=_format_on_off_label(norm[d["key"]]))
+        style_detection_settings_worksheet(ws, write_default_headers=False)
+        wb.save(filepath)
+        wb.close()
+        return True
+    except Exception as e:
+        print(f"[WARN] 検知・ログアウト対策設定書き込みエラー: {e}")
+        return False
+
+
+def style_retry_skip_worksheet(ws, write_default_headers=False):
+    """『スキップ・再試行設定』別シートをスクリーンショット下部表デザインに整形"""
+    try:
+        from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
+        try:
+            if getattr(ws, "views", None) and getattr(ws.views, "sheetView", None):
+                ws.views.sheetView[0].showGridLines = True
+        except Exception:
+            pass
+        ws.freeze_panes = "A3"
+        ws.column_dimensions["A"].width = 36
+        ws.column_dimensions["B"].width = 18
+        ws.column_dimensions["C"].width = 96
+
+        banner_fill = PatternFill("solid", start_color="7C2D12", end_color="7C2D12")
+        val_hdr_fill = PatternFill("solid", start_color="B45309", end_color="B45309")
+        amber_lbl_fill = PatternFill("solid", start_color="FEF3C7", end_color="FEF3C7")
+        pink_lbl_fill = PatternFill("solid", start_color="FFE4E6", end_color="FFE4E6")
+        white_fill = PatternFill("solid", start_color="FFFFFF", end_color="FFFFFF")
+
+        thin_hdr = Side(style="thin", color="7C2D12")
+        thin_data = Side(style="thin", color="CBD5E1")
+        b_hdr = Border(left=thin_hdr, right=thin_hdr, top=thin_hdr, bottom=thin_hdr)
+        b_data = Border(left=thin_data, right=thin_data, top=thin_data, bottom=thin_data)
+
+        f_hdr = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+        f_lbl = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+        f_val = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+        f_desc = Font(name="Meiryo UI", size=9, bold=False, color="334155")
+
+        try:
+            if not any(str(rng) == "A1:C1" for rng in ws.merged_cells.ranges):
+                ws.merge_cells("A1:C1")
+        except Exception:
+            pass
+        ws.row_dimensions[1].height = 26
+        if write_default_headers or not str(ws.cell(row=1, column=1).value or "").strip():
+            ws.cell(row=1, column=1, value=RETRY_SKIP_SETTINGS_BANNER)
+        for c_i in range(1, 4):
+            c1 = ws.cell(row=1, column=c_i)
+            if _is_standard_or_empty_fill(c1):
+                c1.fill = banner_fill
+            c1.font = f_hdr
+            c1.border = b_hdr
+            c1.alignment = Alignment(horizontal="left", vertical="middle")
+
+        ws.row_dimensions[2].height = 26
+        for c_i, h_lbl in enumerate(RETRY_SKIP_SETTINGS_HEADERS, start=1):
+            c2 = ws.cell(row=2, column=c_i)
+            if write_default_headers and not str(c2.value or "").strip():
+                c2.value = h_lbl
+            if _is_standard_or_empty_fill(c2):
+                c2.fill = val_hdr_fill if c_i == 2 else banner_fill
+            c2.font = f_hdr
+            c2.border = b_hdr
+            c2.alignment = Alignment(horizontal="center" if c_i == 2 else "left", vertical="middle", wrap_text=True)
+
+        max_r = max(ws.max_row or 8, 2 + len(RETRY_SKIP_SETTING_DEFS))
+        for r_i in range(3, max_r + 1):
+            lbl_v = str(ws.cell(row=r_i, column=1).value or "")
+            if not lbl_v and r_i > 2 + len(RETRY_SKIP_SETTING_DEFS):
+                continue
+            k_match = _match_retry_skip_key(lbl_v)
+            desc_v = str(ws.cell(row=r_i, column=3).value or "")
+            ws.row_dimensions[r_i].height = max(40, min(68, 22 + max(1, len(desc_v) // 60) * 14))
+            for c_i in range(1, 4):
+                cell = ws.cell(row=r_i, column=c_i)
+                cell.border = b_data
+                if c_i == 1:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = pink_lbl_fill if k_match == "ai_ng_check" else amber_lbl_fill
+                    cell.font = f_lbl
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+                elif c_i == 2:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = white_fill
+                    cell.font = f_val
+                    cell.alignment = Alignment(horizontal="center", vertical="middle")
+                else:
+                    if _is_standard_or_empty_fill(cell):
+                        cell.fill = white_fill
+                    cell.font = f_desc
+                    cell.alignment = Alignment(horizontal="left", vertical="middle", wrap_text=True)
+    except Exception:
+        pass
+
+
+def ensure_retry_skip_sheet_in_wb(wb, preserve_existing=True):
+    """ブック内に別ページ『スキップ・再試行設定』シートがなければ作成（既存値不変）"""
+    ws = None
+    for sname in wb.sheetnames:
+        if _is_retry_skip_settings_sheet_name(sname):
+            ws = wb[sname]
+            break
+    if ws is None:
+        ws = wb.create_sheet(title=RETRY_SKIP_SETTINGS_SHEET_NAME)
+        ws.cell(row=1, column=1, value=RETRY_SKIP_SETTINGS_BANNER)
+        for c_i, h_lbl in enumerate(RETRY_SKIP_SETTINGS_HEADERS, start=1):
+            ws.cell(row=2, column=c_i, value=h_lbl)
+        for idx, d in enumerate(RETRY_SKIP_SETTING_DEFS, start=3):
+            val_out = _format_on_off_label(d["default"]) if d["kind"] == "bool" else _fmt_clean_number(d["default"])
+            ws.cell(row=idx, column=1, value=d["label"])
+            ws.cell(row=idx, column=2, value=val_out)
+            ws.cell(row=idx, column=3, value=d["description"])
+        style_retry_skip_worksheet(ws, write_default_headers=True)
+        return ws, True
+
+    rows = list(ws.iter_rows(max_row=25, values_only=True))
+    existing_keys = set()
+    for r in rows:
+        if r:
+            k = _match_retry_skip_key(r[0] if len(r) > 0 else "")
+            if k:
+                existing_keys.add(k)
+    if preserve_existing and len(existing_keys) >= len(RETRY_SKIP_SETTING_DEFS):
+        return ws, False
+
+    added = False
+    next_r = max((ws.max_row or 2), 2) + 1
+    for d in RETRY_SKIP_SETTING_DEFS:
+        if d["key"] in existing_keys:
+            continue
+        val_out = _format_on_off_label(d["default"]) if d["kind"] == "bool" else _fmt_clean_number(d["default"])
+        ws.cell(row=next_r, column=1, value=d["label"])
+        ws.cell(row=next_r, column=2, value=val_out)
+        ws.cell(row=next_r, column=3, value=d["description"])
+        next_r += 1
+        added = True
+    if added or not preserve_existing:
+        style_retry_skip_worksheet(ws, write_default_headers=False)
+    return ws, added
+
+
+def read_retry_skip_settings_from_xlsx(filepath):
+    """『スキップ・再試行設定』シート（または互換配置）を読み取る"""
+    res = dict(DEFAULT_RETRY_SKIP_SETTINGS)
+    wb = _read_wb_readonly_bytes(filepath)
+    if wb is None:
+        return res
+    try:
+        candidate_sheets = []
+        for sname in wb.sheetnames:
+            if _is_retry_skip_settings_sheet_name(sname):
+                candidate_sheets.append(wb[sname])
+        if not candidate_sheets:
+            for sname in wb.sheetnames:
+                if _is_detection_settings_sheet_name(sname):
+                    candidate_sheets.append(wb[sname])
+        if not candidate_sheets:
+            for sname in wb.sheetnames:
+                ws_c = wb[sname]
+                for r in ws_c.iter_rows(max_row=25, values_only=True):
+                    if r and any("スキップ・再試行" in str(c or "") or "生成不可時" in str(c or "") for c in r):
+                        candidate_sheets.append(ws_c)
+                        break
+        for ws in candidate_sheets:
+            rows = list(ws.iter_rows(max_row=60, values_only=True))
+            for r in rows:
+                if not r or len(r) < 2:
+                    continue
+                key = _match_retry_skip_key(r[0])
+                if not key:
+                    continue
+                d_meta = next((x for x in RETRY_SKIP_SETTING_DEFS if x["key"] == key), None)
+                if d_meta and d_meta["kind"] == "bool":
+                    res[key] = _parse_auto_delete_bool(r[1])
+                elif d_meta and d_meta["kind"] == "int":
+                    res[key] = max(1, int(_parse_auto_delete_num(r[1], d_meta["default"], allow_float=False)))
+                elif d_meta and d_meta["kind"] == "float":
+                    res[key] = _fmt_clean_number(_parse_auto_delete_num(r[1], d_meta["default"], allow_float=True))
+        return normalize_retry_skip_settings(res)
+    except Exception:
+        return res
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+
+
+def save_retry_skip_settings_to_xlsx(filepath, cfg_dict):
+    """<アカウント名>.xlsx の別シート『スキップ・再試行設定』へ保存する"""
+    if not filepath or not os.path.exists(filepath):
+        return False
+    try:
+        wb = openpyxl.load_workbook(filepath)
+        ws, _ = ensure_retry_skip_sheet_in_wb(wb, preserve_existing=True)
+        norm = normalize_retry_skip_settings(cfg_dict)
+        key_to_row = {}
+        for r_i in range(1, (ws.max_row or 2) + 1):
+            k = _match_retry_skip_key(ws.cell(row=r_i, column=1).value)
+            if k:
+                key_to_row[k] = r_i
+        for idx, d in enumerate(RETRY_SKIP_SETTING_DEFS, start=3):
+            t_r = key_to_row.get(d["key"])
+            if t_r is None:
+                t_r = idx
+                ws.cell(row=t_r, column=1, value=d["label"])
+                ws.cell(row=t_r, column=3, value=d["description"])
+            elif not str(ws.cell(row=t_r, column=3).value or "").strip():
+                ws.cell(row=t_r, column=3, value=d["description"])
+            val_out = _format_on_off_label(norm[d["key"]]) if d["kind"] == "bool" else _fmt_clean_number(norm[d["key"]])
+            ws.cell(row=t_r, column=2, value=val_out)
+        style_retry_skip_worksheet(ws, write_default_headers=False)
+        wb.save(filepath)
+        wb.close()
+        return True
+    except Exception as e:
+        print(f"[WARN] スキップ・再試行設定書き込みエラー: {e}")
+        return False
+
+
+def _check_ai_ng_phrases(text, ng_items):
+    """テキスト内に有効(1=ON)なNG語句が含まれていれば一致した語句を返す"""
+    txt = str(text or "")
+    if not txt or not ng_items:
+        return None
+    txt_norm = unicodedata.normalize("NFKC", txt)
+    txt_low = txt_norm.lower()
+    for it in ng_items:
+        if isinstance(it, dict):
+            if not _parse_auto_delete_bool(it.get("enabled", True)):
+                continue
+            phrase = str(it.get("phrase") or "").strip()
+        else:
+            phrase = str(it or "").strip()
+        if not phrase:
+            continue
+        p_norm = unicodedata.normalize("NFKC", phrase)
+        if p_norm.lower() in txt_low:
+            return phrase
+    return None
+
+
+def _get_skip_db_path(profile_dir):
+    return os.path.join(profile_dir, "skip_history.db")
+
+
+def _ensure_skip_db_table(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS skipped_targets (
+            target_key TEXT PRIMARY KEY,
+            source_type TEXT,
+            reason TEXT,
+            prompt_preview TEXT,
+            skipped_at TEXT
+        )
+        """
+    )
+
+
+def _build_ai_skip_target_key(prompt_row=None, prompt_text=""):
+    if isinstance(prompt_row, dict) and prompt_row.get("id") not in (None, ""):
+        rid = str(prompt_row.get("id")).strip()
+        p_src = str(prompt_row.get("prompt") or prompt_text or "").strip()
+        h = hashlib.sha1(p_src.encode("utf-8", errors="ignore")).hexdigest()[:10]
+        return f"ai_row:{rid}:{h}"
+    p_src = str(prompt_text or "").strip()
+    h = hashlib.sha1(p_src.encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return f"ai_cfg:{h}"
+
+
+def is_target_in_skip_db(profile_dir, target_key):
+    if not profile_dir or not target_key:
+        return False
+    db_p = _get_skip_db_path(profile_dir)
+    if not os.path.exists(db_p):
+        return False
+    try:
+        conn = sqlite3.connect(db_p, timeout=5)
+        try:
+            _ensure_skip_db_table(conn)
+            cur = conn.execute("SELECT 1 FROM skipped_targets WHERE target_key = ? LIMIT 1", (target_key,))
+            return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def register_skipped_target_in_db(profile_dir, target_key, source_type="ai", reason="", prompt_preview=""):
+    if not profile_dir or not target_key:
+        return False
+    os.makedirs(profile_dir, exist_ok=True)
+    db_p = _get_skip_db_path(profile_dir)
+    try:
+        conn = sqlite3.connect(db_p, timeout=5)
+        try:
+            _ensure_skip_db_table(conn)
+            now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute(
+                "INSERT OR REPLACE INTO skipped_targets (target_key, source_type, reason, prompt_preview, skipped_at) VALUES (?, ?, ?, ?, ?)",
+                (target_key, source_type, str(reason or "")[:300], str(prompt_preview or "")[:160], now_s),
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def count_skip_db_entries(profile_dir):
+    if not profile_dir:
+        return 0
+    db_p = _get_skip_db_path(profile_dir)
+    if not os.path.exists(db_p):
+        return 0
+    try:
+        conn = sqlite3.connect(db_p, timeout=5)
+        try:
+            _ensure_skip_db_table(conn)
+            cur = conn.execute("SELECT COUNT(*) FROM skipped_targets")
+            row = cur.fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
+def clear_skip_db(profile_dir):
+    if not profile_dir:
+        return 0
+    db_p = _get_skip_db_path(profile_dir)
+    if not os.path.exists(db_p):
+        return 0
+    try:
+        conn = sqlite3.connect(db_p, timeout=5)
+        try:
+            _ensure_skip_db_table(conn)
+            cur = conn.execute("SELECT COUNT(*) FROM skipped_targets")
+            cnt = int((cur.fetchone() or [0])[0])
+            conn.execute("DELETE FROM skipped_targets")
+            conn.commit()
+            return cnt
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
+def _is_local_pid_alive(pid):
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not h:
+                return False
+            try:
+                exit_code = ctypes.c_ulong()
+                ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(exit_code))
+                return bool(ok and exit_code.value == 259)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(h)
+        except Exception:
+            return True
+    else:
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:
+            return False
+
+
+def acquire_concurrent_account_lock(profile_dir, account_name="", concurrent_guard=True, log_func=None):
+    """
+    『同時稼働ガード』:
+    1. 同一PCで対象プロファイルのChromeが既に稼働中かチェック
+    2. 共有フォルダ対応ロックファイル(.threads_active_lock.json)で他PC・別プロセス同時ログインを自動ブロック
+    """
+    if not concurrent_guard or not profile_dir:
+        return True, None, ""
+    os.makedirs(profile_dir, exist_ok=True)
+    host = socket.gethostname()
+    pid = os.getpid()
+    now_ts = time.time()
+    token = f"{host}:{pid}:{int(now_ts * 1000)}"
+    lock_file = os.path.join(profile_dir, ".threads_active_lock.json")
+
+    active_chrome = _find_chrome_pids_for_profile(profile_dir, pipe_only=False)
+    if active_chrome:
+        msg = f"同一PC上でこのアカウント用のChromeウィンドウが既に稼働中のため同時起動をブロックしました (PID: {active_chrome[:3]})"
+        if log_func:
+            log_func(f"[WARN] 🛡️ [{account_name}] 【同時稼働ガード】{msg}")
+        return False, None, msg
+
+    if os.path.exists(lock_file):
+        try:
+            with open(lock_file, "r", encoding="utf-8") as lf:
+                cur_lock = json.load(lf) or {}
+            l_host = str(cur_lock.get("host") or "")
+            l_pid = cur_lock.get("pid")
+            l_ts = float(cur_lock.get("updated_at") or 0)
+            is_stale = (now_ts - l_ts) > 900
+            same_proc = (l_host == host and int(l_pid or 0) == pid)
+            if not same_proc and not is_stale:
+                if l_host != host:
+                    msg = f"別PC({l_host})が同じアカウントを共有フォルダ経由で稼働中のため自動ブロックしました（強制ログアウト防止）"
+                    if log_func:
+                        log_func(f"[WARN] 🛡️ [{account_name}] 【同時稼働ガード】{msg}")
+                    return False, None, msg
+                elif _is_local_pid_alive(l_pid):
+                    msg = f"別プロセス(PID:{l_pid})がこのアカウントを稼働中のため二重起動をブロックしました"
+                    if log_func:
+                        log_func(f"[WARN] 🛡️ [{account_name}] 【同時稼働ガード】{msg}")
+                    return False, None, msg
+        except Exception:
+            pass
+
+    try:
+        with open(lock_file, "w", encoding="utf-8") as lf:
+            json.dump({
+                "token": token,
+                "host": host,
+                "pid": pid,
+                "account": account_name,
+                "updated_at": now_ts,
+            }, lf, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return True, token, ""
+
+
+def release_concurrent_account_lock(profile_dir, lock_token=None):
+    if not profile_dir:
+        return
+    lock_file = os.path.join(profile_dir, ".threads_active_lock.json")
+    if not os.path.exists(lock_file):
+        return
+    try:
+        if lock_token:
+            with open(lock_file, "r", encoding="utf-8") as lf:
+                cur = json.load(lf) or {}
+            if cur.get("token") != lock_token:
+                return
+        os.remove(lock_file)
+    except Exception:
+        pass
+
+
+def perform_idle_warmup_wait(page, account_name, wait_sec, idle_warmup=True, log_func=None, abort_check=None, tick_callback=None):
+    """
+    『待機中ウォームアップ』:
+    8秒以上のランダム待機中、本来の待機時間を一切増やさずホームタイムラインを自然に閲覧・スクロールする。
+    """
+    total_sec = max(0, int(wait_sec))
+    if total_sec == 0:
+        return
+    can_browse = bool(idle_warmup and total_sec >= 8 and page is not None)
+    try:
+        if can_browse and page.is_closed():
+            can_browse = False
+    except Exception:
+        can_browse = False
+
+    if can_browse and log_func:
+        log_func(f"[{account_name}] 🕵️‍♂️ 【待機中ウォームアップ】{total_sec}秒の待機枠内でタイムラインを自然に閲覧・スクロールします...")
+
+    elapsed = 0
+    next_action_at = 2 if can_browse else total_sec + 1
+    while elapsed < total_sec:
+        if abort_check and abort_check():
+            break
+        if tick_callback:
+            try:
+                if tick_callback(elapsed) is False:
+                    break
+            except Exception:
+                pass
+        if can_browse and elapsed >= next_action_at:
+            try:
+                if not page.is_closed():
+                    if random.random() < 0.72:
+                        delta = random.randint(180, 420)
+                    else:
+                        delta = -random.randint(90, 200)
+                    page.evaluate(f"window.scrollBy({{ top: {delta}, behavior: 'smooth' }})")
+                    page.mouse.move(random.randint(320, 720), random.randint(240, 560))
+            except Exception:
+                pass
+            next_action_at = elapsed + random.randint(4, 7)
+        time.sleep(1)
+        elapsed += 1
+
+    if can_browse:
+        try:
+            if not page.is_closed():
+                page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
+        except Exception:
+            pass
 
 
 def resolve_effective_delete_spec(posts_file, row_dict=None, source_type="fixed"):
@@ -9821,12 +11003,16 @@ def _looks_like_search_query_line(line):
     s = str(line or "").strip()
     if not s or len(s) > 90:
         return False
-    if re.search(r"[。！？!?]", s):
+    if re.search(r"[。！？!?、#…]", s):
+        return False
+    if _AI_BARE_DOMAIN_TOKEN_RE.search(s) and len(s) <= 60:
+        return True
+    if re.search(r"(?:です|ます|でした|ました|ません|だよ|だね|よね|かな|かも|たい|ない|てる|てます|しよう|ましょう|ください|おすすめ)[!！。…\s]*$", s):
+        return False
+    if re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", s):
         return False
     tokens = [tok for tok in re.split(r"[\s　]+", s) if tok]
-    if len(tokens) >= 3 and len(s) <= 80:
-        return True
-    if _AI_BARE_DOMAIN_TOKEN_RE.search(s) and len(s) <= 60:
+    if len(tokens) >= 4 and len(s) <= 80 and all(len(tok) <= 14 for tok in tokens):
         return True
     return False
 
@@ -9850,7 +11036,8 @@ def _strip_ai_search_status_blocks(text):
             in_search_widget = True
             continue
         if in_search_widget:
-            if _looks_like_search_query_line(s) or _AI_RAW_URL_RE.search(s) or _AI_WWW_URL_RE.search(s) or len(s) <= 28:
+            is_short_noise = len(s) <= 16 and not re.search(r"[。！？!?、]", s) and not re.search(r"(?:です|ます|だよ|だね|よね|[\U0001F300-\U0001FAFF])", s)
+            if _looks_like_search_query_line(s) or _AI_RAW_URL_RE.search(s) or _AI_WWW_URL_RE.search(s) or is_short_noise:
                 continue
             in_search_widget = False
         out.append(raw_ln.rstrip())
@@ -9870,7 +11057,7 @@ def _is_ai_pending_placeholder(text):
         return True
     if has_active_status:
         sb_compact = re.sub(r"\s+", "", stripped_body)
-        if len(sb_compact) < 40 or not re.search(r"[。！？!?]", stripped_body):
+        if len(sb_compact) < 15 or _looks_like_search_query_line(stripped_body):
             return True
 
     t = stripped_body
@@ -9889,9 +11076,8 @@ def _is_ai_pending_placeholder(text):
         return True
     # 検索クエリのみ（例: 「飛田新地 概要 歴史 大阪 観光 公式」）の誤判定防止
     body_lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
-    if len(body_lines) <= 2 and len(compact) <= 75 and not re.search(r'[。！？!?]', t):
-        if len([tok for tok in re.split(r'[\s　]+', t.strip()) if tok]) >= 3:
-            return True
+    if len(body_lines) == 1 and _looks_like_search_query_line(body_lines[0]):
+        return True
     return False
 
 
@@ -9931,7 +11117,9 @@ def _strip_prompt_fragments(raw_text, prompt_text=""):
         if prompt_header_re.match(s):
             continue
         s_comp = re.sub(r'\s+', '', s)
-        if compact_p and len(s_comp) >= 6 and s_comp in compact_p:
+        if s in prompt_lines if prompt_text else False:
+            continue
+        if compact_p and len(s_comp) >= 16 and s_comp in compact_p:
             continue
         if "※出力は投稿するメッセージ本文のみ" in s or "選んだ1つのポストの本文のみを出力してください" in s:
             continue
@@ -9940,7 +11128,7 @@ def _strip_prompt_fragments(raw_text, prompt_text=""):
     if not res:
         return ""
     res_comp = re.sub(r'\s+', '', res)
-    if compact_p and len(res_comp) >= 6 and res_comp in compact_p:
+    if compact_p and len(res_comp) >= 16 and res_comp in compact_p:
         return ""
     return res
 
@@ -10833,12 +12021,30 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         try { return await origProtoWriteItems.call(this, items); } catch (e) {}
                     };
                 }
-                document.addEventListener('copy', () => {
+                const captureActiveOrSelection = () => {
                     try {
+                        const ae = document.activeElement;
+                        if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT') && typeof ae.value === 'string') {
+                            const v = String(ae.value || '').trim();
+                            if (v && v.length >= 10) {
+                                window.__aiAutoCapturedText = v;
+                                return;
+                            }
+                        }
                         const sel = window.getSelection ? String(window.getSelection() || '').trim() : '';
                         if (sel && sel.length >= 10) window.__aiAutoCapturedText = sel;
                     } catch (e) {}
-                }, true);
+                };
+                document.addEventListener('copy', captureActiveOrSelection, true);
+                if (typeof document.execCommand === 'function') {
+                    const origExecCommand = document.execCommand.bind(document);
+                    document.execCommand = function(cmd, showUI, value) {
+                        if (String(cmd || '').toLowerCase() === 'copy') {
+                            captureActiveOrSelection();
+                        }
+                        try { return origExecCommand(cmd, showUI, value); } catch (e) { return false; }
+                    };
+                }
             } catch (e) {}
         }"""
         try:
@@ -11146,7 +12352,20 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
             function countCopyBtns(root) {
                 let cnt = 0;
                 const copySel = 'button[aria-label*="Copy" i], button[aria-label*="コピー"], button[aria-label*="クリップボード"], button[aria-label*="clipboard" i], button[title*="Copy" i], button[title*="コピー"], button[data-testid*="copy" i], button[data-test-id="copy-button"], button[data-copy-message]';
-                try { cnt += root.querySelectorAll(copySel).length; } catch (e) {}
+                const seenBtns = new Set();
+                try {
+                    root.querySelectorAll(copySel).forEach(el => { seenBtns.add(el); cnt++; });
+                } catch (e) {}
+                try {
+                    root.querySelectorAll('button, [role="button"]').forEach(el => {
+                        if (seenBtns.has(el)) return;
+                        const bt = String(el.innerText || el.textContent || '').trim().toLowerCase();
+                        if (bt === 'copy' || bt === 'コピー' || bt === 'copy text' || bt === 'copy response' || bt === '回答をコピー') {
+                            seenBtns.add(el);
+                            cnt++;
+                        }
+                    });
+                } catch (e) {}
                 try {
                     root.querySelectorAll('*').forEach(el => {
                         if (el.shadowRoot) cnt += countCopyBtns(el.shadowRoot);
@@ -11391,7 +12610,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                     let t = String(raw || '').trim();
                     if (!t) return '';
                     const tCompact = t.replace(/\\s+/g, '');
-                    if (tCompact.length >= 6 && promptCompact.includes(tCompact)) return '';
+                    if (tCompact.length >= 16 && promptCompact.includes(tCompact)) return '';
                     let cutPos = -1;
                     const markerIdx = t.lastIndexOf(endMarker);
                     if (markerIdx !== -1) {
@@ -11438,8 +12657,10 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                             continue;
                         }
                         if (inSearchBlock) {
-                            const isQueryOrSnippet = (!/[。！？!?]/.test(s) && s.length <= 80 && (s.split(/[\\s　]+/).filter(Boolean).length >= 3 || citationDomainBadgeRe.test(s) || s.length <= 28));
-                            if (isQueryOrSnippet || rawUrlRe.test(s) || wwwUrlRe.test(s) || cardTrailingDomainRe.test(s)) {
+                            const qTokens = s.split(/[\\s　]+/).filter(Boolean);
+                            const isBareQuery = (!/[。！？!?、#…]/.test(s) && s.length <= 80 && qTokens.length >= 4 && qTokens.every(tok => tok.length <= 14) && !/(?:です|ます|だよ|だね|よね)/.test(s));
+                            const isShortNoise = (!/[。！？!?、]/.test(s) && s.length <= 16 && !/(?:です|ます|だよ|だね|よね)/.test(s));
+                            if (isBareQuery || citationDomainBadgeRe.test(s) || isShortNoise || rawUrlRe.test(s) || wwwUrlRe.test(s) || cardTrailingDomainRe.test(s)) {
                                 rawUrlRe.lastIndex = 0; wwwUrlRe.lastIndex = 0;
                                 continue;
                             }
@@ -11477,7 +12698,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         if (!s) continue;
                         nonEmptyCount++;
                         const sCompact = s.replace(/\\s+/g, '');
-                        if (promptLineSet.has(s) || (sCompact.length >= 6 && promptCompact.includes(sCompact)) || promptHeaderRe.test(s) || s.includes('※出力は投稿するメッセージ本文のみ')) {
+                        if (promptLineSet.has(s) || (sCompact.length >= 16 && promptCompact.includes(sCompact)) || promptHeaderRe.test(s) || s.includes('※出力は投稿するメッセージ本文のみ')) {
                             continue;
                         }
                         if (uiNoise.has(s.toLowerCase()) || uiNoise.has(s)) continue;
@@ -11485,16 +12706,17 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         if (s.length <= 36 && modelBadgeRe.test(s)) continue;
                         outLines.push(s);
                     }
-                    if (localActiveStatus) {
-                        sawActivePendingStatus = true;
-                    }
                     const joined = outLines.join('\\n').trim();
-                    if (!joined || (nonEmptyCount > 0 && outLines.length === 0)) return '';
-                    if (localActiveStatus && (joined.replace(/\\s+/g, '').length < 40 || !/[。！？!?]/.test(joined))) {
+                    const jCompact = joined.replace(/\\s+/g, '');
+                    if (!joined || (nonEmptyCount > 0 && outLines.length === 0)) {
+                        if (localActiveStatus) sawActivePendingStatus = true;
                         return '';
                     }
-                    const jCompact = joined.replace(/\\s+/g, '');
-                    if (jCompact.length >= 6 && promptCompact.includes(jCompact)) return '';
+                    if (localActiveStatus && jCompact.length < 12) {
+                        sawActivePendingStatus = true;
+                        return '';
+                    }
+                    if (jCompact.length >= 16 && promptCompact.includes(jCompact)) return '';
                     return joined;
                 }
 
@@ -11509,7 +12731,11 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                             if (val.length < 6) continue;
                             const par = tn.parentElement;
                             if (!par) continue;
-                            if (par.closest('textarea, input, nav, header, footer, aside, script, style')) continue;
+                            if (par.closest('textarea, input, nav, header, footer, aside, script, style, form, button, [aria-hidden="true"], [hidden], .sr-only, .visually-hidden')) continue;
+                            try {
+                                const cs = window.getComputedStyle(par);
+                                if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+                            } catch (e) {}
                             for (const anc of anchorCandidates) {
                                 if (anc && val.includes(anc)) {
                                     anchorEl = par;
@@ -11629,7 +12855,77 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                     if (postClean.length >= 10) bestText = postClean;
                 }
 
-                // 優先3: ページ全体のBefore/After行差分フォールバック
+                function collectCopyButtonsDeep() {
+                    const found = [];
+                    const seenB = new Set();
+                    queryAllDeep(document, 'button[aria-label*="Copy" i], button[aria-label*="コピー"], button[aria-label*="クリップボード"], button[aria-label*="clipboard" i], button[title*="Copy" i], button[title*="コピー"], button[data-testid*="copy" i], button[data-test-id="copy-button"], button[data-copy-message]', found);
+                    found.forEach(b => seenB.add(b));
+                    const extraBtns = [];
+                    queryAllDeep(document, 'button, [role="button"]', extraBtns);
+                    for (const b of extraBtns) {
+                        if (seenB.has(b)) continue;
+                        try {
+                            const bt = String(b.innerText || b.textContent || '').trim().toLowerCase();
+                            if (bt === 'copy' || bt === 'コピー' || bt === 'copy text' || bt === 'copy response' || bt === '回答をコピー') {
+                                seenB.add(b);
+                                found.push(b);
+                            }
+                        } catch (e) {}
+                    }
+                    return found;
+                }
+
+                function isUserMessageCopyBtn(b) {
+                    try {
+                        if (promptAnchorEl && !isStrictlyAfterPrompt(b)) return true;
+                        let p = b.parentElement;
+                        for (let d = 0; d < 6 && p; d++, p = p.parentElement) {
+                            const rAttr = (p.getAttribute && (p.getAttribute('data-message-author-role') || '')).toLowerCase();
+                            const tAttr = (p.getAttribute && (p.getAttribute('data-testid') || '')).toLowerCase();
+                            if (rAttr === 'user' || (tAttr.includes('user') && !tAttr.includes('assistant'))) return true;
+                            if (p.querySelector && p.querySelector('button[aria-label*="Edit" i], button[aria-label*="編集"]')) {
+                                const hasReplyMarker = p.querySelector('[data-message-author-role="assistant"], button[aria-label*="Bad" i], button[aria-label*="Thumbs" i], button[aria-label*="Good" i], button[aria-label*="Regenerate" i], button[aria-label*="再生成"], button[title*="Regenerate" i], button[title*="再生成"]');
+                                if (!hasReplyMarker && !String(p.innerText || '').includes('他のAIモデル')) return true;
+                            }
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
+                const copyBtns = collectCopyButtonsDeep();
+                const visibleCopyBtns = copyBtns.filter(b => {
+                    try {
+                        if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+                        const cs = window.getComputedStyle(b);
+                        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) return false;
+                        const r = b.getBoundingClientRect();
+                        if (!r || r.width <= 0 || r.height <= 0) return false;
+                        if (isUserMessageCopyBtn(b)) return false;
+                        return true;
+                    } catch (e) { return false; }
+                });
+                const hasNewCopyBtn = visibleCopyBtns.length > (args.beforeCopyBtnCount || 0) || (!!promptAnchorEl && visibleCopyBtns.length > 0);
+
+                // 優先3: クラス難読化対策 — 応答末尾のコピーボタン親コンテナ周辺から直接本文抽出
+                if (!bestText && visibleCopyBtns.length > 0) {
+                    const lastCopyBtn = visibleCopyBtns[visibleCopyBtns.length - 1];
+                    let pNode = lastCopyBtn ? lastCopyBtn.parentElement : null;
+                    for (let step = 0; step < 5 && pNode && pNode !== document.body && pNode.tagName !== 'MAIN'; step++, pNode = pNode.parentElement) {
+                        try {
+                            if (pNode.querySelector && pNode.querySelector('textarea, input')) break;
+                            const rawTurn = extractLiveText(pNode);
+                            if (!rawTurn) continue;
+                            if (beforeSelCounts[rawTurn] && beforeSelCounts[rawTurn] > 0) continue;
+                            const cleanedTurn = cleanCandidate(rawTurn);
+                            if (cleanedTurn.length >= 10) {
+                                bestText = cleanedTurn;
+                                break;
+                            }
+                        } catch (e) {}
+                    }
+                }
+
+                // 優先4: ページ全体のBefore/After行差分フォールバック
                 if (!bestText && args.allowBodyDiff) {
                     let combinedBody = '';
                     if (document.body) {
@@ -11656,20 +12952,25 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                     }
                 }
 
-                function isTrulyActiveStop(el) {
+                function isTrulyActiveStop(el, isExplicitStopBtn) {
                     try {
                         if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-                        if (el.closest && el.closest('[aria-hidden="true"], [hidden], [inert], nav, header, aside')) return false;
+                        const skipAnc = isExplicitStopBtn
+                            ? '[aria-hidden="true"], [hidden], [inert], nav, aside'
+                            : '[aria-hidden="true"], [hidden], [inert], nav, header, footer, aside, form, [role="search"], [role="navigation"], [role="banner"]';
+                        if (el.closest && el.closest(skipAnc)) return false;
                         const cs = window.getComputedStyle(el);
                         if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) return false;
                         const rect = el.getBoundingClientRect();
-                        return !!(rect && rect.width > 2 && rect.height > 2);
+                        if (!rect || rect.width <= 3 || rect.height <= 3) return false;
+                        if (!isExplicitStopBtn && rect.width >= window.innerWidth * 0.9) return false;
+                        return true;
                     } catch (e) {
                         return false;
                     }
                 }
 
-                if (!sawActivePendingStatus && document.body) {
+                if (!sawActivePendingStatus && !bestText && document.body) {
                     try {
                         const bodyTxtNow = extractLiveText(document.body);
                         const usedB = Object.assign(Object.create(null), beforeBodyCounts);
@@ -11681,12 +12982,22 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         }
                     } catch (e) {}
                 }
-                let isGenerating = sawActivePendingStatus;
-                const stopEls = [];
-                queryAllDeep(document, 'button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="中止"], button[aria-label*="中断"], button[title*="Stop" i], button[title*="Cancel" i], button[title*="停止"], button[data-testid="stop-button"], button[data-testid*="stop" i], [role="button"][data-testid*="stop" i], [data-streaming="true"], [data-is-streaming="true"], [aria-busy="true"], [role="progressbar"], .result-streaming, [class*="streaming" i], [class*="typing" i], [class*="searching" i], .typing-indicator', stopEls);
+                let isGenerating = sawActivePendingStatus && !bestText;
+                const explicitStopEls = [];
+                queryAllDeep(document, 'button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="中止"], button[aria-label*="中断"], button[title*="Stop" i], button[title*="Cancel" i], button[title*="停止"], button[data-testid="stop-button"], button[data-testid*="stop" i], [role="button"][data-testid*="stop" i]', explicitStopEls);
                 if (!isGenerating) {
-                    for (const se of stopEls) {
-                        if (isTrulyActiveStop(se)) {
+                    for (const se of explicitStopEls) {
+                        if (isTrulyActiveStop(se, true)) {
+                            isGenerating = true;
+                            break;
+                        }
+                    }
+                }
+                const genericStopEls = [];
+                if (!isGenerating) {
+                    queryAllDeep(document, '[data-streaming="true"], [data-is-streaming="true"], [aria-busy="true"], [role="progressbar"], .result-streaming, [class*="streaming" i], [class*="typing" i], [class*="searching" i], .typing-indicator', genericStopEls);
+                    for (const se of genericStopEls) {
+                        if (isTrulyActiveStop(se, false)) {
                             isGenerating = true;
                             break;
                         }
@@ -11699,7 +13010,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         try {
                             const bt = (b.innerText || '').trim().toLowerCase();
                             if (bt === 'stop' || bt === 'stop generating' || bt === 'cancel' || bt === '停止' || bt === '中止' || bt === '中断' || bt === '生成を停止') {
-                                if (isTrulyActiveStop(b)) {
+                                if (isTrulyActiveStop(b, true)) {
                                     isGenerating = true;
                                     break;
                                 }
@@ -11707,38 +13018,6 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         } catch (e) {}
                     }
                 }
-
-                function isUserMessageCopyBtn(b) {
-                    try {
-                        if (promptAnchorEl && !isStrictlyAfterPrompt(b)) return true;
-                        let p = b.parentElement;
-                        for (let d = 0; d < 6 && p; d++, p = p.parentElement) {
-                            const rAttr = (p.getAttribute && (p.getAttribute('data-message-author-role') || '')).toLowerCase();
-                            const tAttr = (p.getAttribute && (p.getAttribute('data-testid') || '')).toLowerCase();
-                            if (rAttr === 'user' || (tAttr.includes('user') && !tAttr.includes('assistant'))) return true;
-                            if (p.querySelector && p.querySelector('button[aria-label*="Edit" i], button[aria-label*="編集"]')) {
-                                const hasReplyMarker = p.querySelector('[data-message-author-role="assistant"], button[aria-label*="Bad" i], button[aria-label*="Thumbs" i], button[aria-label*="Good" i]');
-                                if (!hasReplyMarker && !String(p.innerText || '').includes('他のAIモデル')) return true;
-                            }
-                        }
-                    } catch (e) {}
-                    return false;
-                }
-
-                const copyBtns = [];
-                queryAllDeep(document, 'button[aria-label*="Copy" i], button[aria-label*="コピー"], button[aria-label*="クリップボード"], button[aria-label*="clipboard" i], button[title*="Copy" i], button[title*="コピー"], button[data-testid*="copy" i], button[data-test-id="copy-button"], button[data-copy-message]', copyBtns);
-                const visibleCopyBtns = copyBtns.filter(b => {
-                    try {
-                        if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-                        const cs = window.getComputedStyle(b);
-                        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) return false;
-                        const r = b.getBoundingClientRect();
-                        if (!r || r.width <= 0 || r.height <= 0) return false;
-                        if (isUserMessageCopyBtn(b)) return false;
-                        return true;
-                    } catch (e) { return false; }
-                });
-                const hasNewCopyBtn = visibleCopyBtns.length > (args.beforeCopyBtnCount || 0) || (!!promptAnchorEl && visibleCopyBtns.length > 0);
 
                 let siteError = '';
                 if (!bestText) {
@@ -11783,7 +13062,11 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                             const val = (tn.nodeValue || '').trim();
                             if (val.length < 6) continue;
                             const par = tn.parentElement;
-                            if (!par || par.closest('textarea, input, nav, header, footer, aside, script, style')) continue;
+                            if (!par || par.closest('textarea, input, nav, header, footer, aside, script, style, form, button, [aria-hidden="true"], [hidden], .sr-only, .visually-hidden')) continue;
+                            try {
+                                const cs = window.getComputedStyle(par);
+                                if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+                            } catch (e) {}
                             for (const anc of anchorCandidates) {
                                 if (anc && val.includes(anc)) { promptAnchorEl = par; break; }
                             }
@@ -11795,9 +13078,24 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                         try { return !!(promptAnchorEl.compareDocumentPosition(node) & 4); } catch (e) { return true; }
                     }
                     const copySel = 'button[aria-label*="Copy" i], button[aria-label*="コピー"], button[aria-label*="クリップボード"], button[aria-label*="clipboard" i], button[title*="Copy" i], button[title*="コピー"], button[data-testid*="copy" i], button[data-test-id="copy-button"], button[data-copy-message]';
-                    function collectCopyBtns(root, out) {
-                        try { root.querySelectorAll(copySel).forEach(el => out.push(el)); } catch (e) {}
-                        try { root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) collectCopyBtns(el.shadowRoot, out); }); } catch (e) {}
+                    function collectCopyBtns(root, out, seen) {
+                        const seenSet = seen || new Set();
+                        try {
+                            root.querySelectorAll(copySel).forEach(el => {
+                                if (!seenSet.has(el)) { seenSet.add(el); out.push(el); }
+                            });
+                        } catch (e) {}
+                        try {
+                            root.querySelectorAll('button, [role="button"]').forEach(el => {
+                                if (seenSet.has(el)) return;
+                                const bt = String(el.innerText || el.textContent || '').trim().toLowerCase();
+                                if (bt === 'copy' || bt === 'コピー' || bt === 'copy text' || bt === 'copy response' || bt === '回答をコピー') {
+                                    seenSet.add(el);
+                                    out.push(el);
+                                }
+                            });
+                        } catch (e) {}
+                        try { root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) collectCopyBtns(el.shadowRoot, out, seenSet); }); } catch (e) {}
                     }
                     function isUserCopyBtn(b) {
                         try {
@@ -11808,7 +13106,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                                 const tAttr = (p.getAttribute && (p.getAttribute('data-testid') || '')).toLowerCase();
                                 if (rAttr === 'user' || (tAttr.includes('user') && !tAttr.includes('assistant'))) return true;
                                 if (p.querySelector && p.querySelector('button[aria-label*="Edit" i], button[aria-label*="編集"]')) {
-                                    const hasReply = p.querySelector('[data-message-author-role="assistant"], button[aria-label*="Bad" i], button[aria-label*="Thumbs" i], button[aria-label*="Good" i]');
+                                    const hasReply = p.querySelector('[data-message-author-role="assistant"], button[aria-label*="Bad" i], button[aria-label*="Thumbs" i], button[aria-label*="Good" i], button[aria-label*="Regenerate" i], button[aria-label*="再生成"], button[title*="Regenerate" i], button[title*="再生成"]');
                                     if (!hasReply && !String(p.innerText || '').includes('他のAIモデル')) return true;
                                 }
                             }
@@ -11858,6 +13156,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
         # ラグを考慮し、応答テキストが出現して完全に停止・安定するまで最大90秒待機（出力確認後に確定）
         last_txt = ""
         last_is_gen = False
+        last_has_copy = False
         clean_stable_ticks = 0
         unchanged_ticks = 0
         eval_err_logged = False
@@ -11878,6 +13177,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
             is_gen = bool((ext or {}).get("isGenerating")) if isinstance(ext, dict) else False
             has_new_copy = bool((ext or {}).get("hasNewCopyBtn")) if isinstance(ext, dict) else False
             site_err = str((ext or {}).get("siteError") or "") if isinstance(ext, dict) else ""
+            last_has_copy = last_has_copy or has_new_copy
 
             if raw_cur_txt and _is_ai_pending_placeholder(raw_cur_txt):
                 cur_txt = ""
@@ -11930,9 +13230,9 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
             if cur_txt and _is_ai_refusal_response(cur_txt):
                 raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したため即座にスキップします")
 
-            if (not cur_txt or len(cur_txt) < 12) and not is_gen and has_new_copy and tick >= 8:
+            if (not cur_txt or len(cur_txt) < 12) and has_new_copy and (not is_gen or tick >= 14) and tick >= 8:
                 copy_probe_ticks += 1
-                if copy_probe_ticks in (1, 5, 10):
+                if copy_probe_ticks == 1 or copy_probe_ticks % 6 == 0:
                     probed = _try_copy_via_button("")
                     if probed and _is_ai_refusal_response(probed):
                         raise RuntimeError(f"{engine} (固定AIウィンドウ) が生成不可/ポリシー制限を返したためスキップします")
@@ -11944,7 +13244,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                             gen_chk = bool((ext_chk or {}).get("isGenerating")) if isinstance(ext_chk, dict) else False
                         except Exception:
                             gen_chk = False
-                        if not gen_chk and probed2 and probed2 == probed:
+                        if probed2 and probed2 == probed and (not gen_chk or tick >= 20):
                             if log_func:
                                 log_func(f"[INFO] 🤖 [AI専用Window] {engine} のコピーボタンから出力完了本文を取得しました ({len(probed2)}文字)")
                             return probed2
@@ -11960,9 +13260,9 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                     ready_clean = (not is_gen) and (
                         (has_new_copy and clean_stable_ticks >= 4) or (clean_stable_ticks >= 6)
                     )
-                    # Stop表示が消えないサイトでも長時間完全停止(7〜12秒)かつ十分な文章がある場合のみフォールバック確定
-                    ready_cap = (len(cur_txt) >= 45 and bool(re.search(r'[。！？!?]', cur_txt))) and (
-                        (has_new_copy and unchanged_ticks >= 14) or (unchanged_ticks >= 24)
+                    # Stop/生成中表示が消えないサイトでも長時間完全停止(6〜10秒)していれば確定
+                    ready_cap = (len(cur_txt) >= 12) and (
+                        (has_new_copy and unchanged_ticks >= 12) or (unchanged_ticks >= 20)
                     )
                     if ready_clean or ready_cap:
                         time.sleep(0.6)
@@ -12008,7 +13308,11 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                     clean_stable_ticks = 0
                     unchanged_ticks = 0
 
-        if last_txt and len(last_txt) >= 12 and not _is_ai_pending_placeholder(last_txt) and (not last_is_gen or (unchanged_ticks >= 16 and len(last_txt) >= 45)):
+        if (not last_txt or len(last_txt.strip()) < 10) and last_has_copy:
+            probed_final = _try_copy_via_button("")
+            if probed_final and len(probed_final.strip()) >= 10 and not _is_ai_pending_placeholder(probed_final):
+                last_txt = probed_final
+        if last_txt and len(last_txt) >= 12 and not _is_ai_pending_placeholder(last_txt) and (not last_is_gen or unchanged_ticks >= 8 or last_has_copy):
             if _is_ai_refusal_response(last_txt):
                 raise RuntimeError(f"{engine} (固定AIウィンドウ) が内容制限により生成を拒否したためスキップします")
             final_txt = _try_copy_via_button(last_txt) or last_txt
@@ -12018,7 +13322,7 @@ def _generate_via_fixed_ai_window(playwright_obj, engine, prompt_text, model_nam
                 if log_func:
                     log_func(f"[INFO] 🤖 [AI専用Window] {engine} の出力を取得しました ({len(final_txt)}文字)")
                 return final_txt
-        raise RuntimeError(f"{engine} (固定AIウィンドウ) の応答取得がタイムアウトしました")
+        raise RuntimeError(f"{engine} (固定AIウィンドウ) の応答取得がタイムアウトしました (len={len(last_txt or '')}, is_gen={last_is_gen}, copy={last_has_copy})")
     finally:
         try:
             # CDPクライアント接続だけ切り離す（固定AI Chromeウィンドウ自体は開いたまま保持！）
@@ -12165,8 +13469,14 @@ def _generate_with_single_engine(engine, prompt_text, ai_cfg, playwright_obj=Non
     raise RuntimeError(f"{engine}: AI専用ウィンドウ連携(1=ON)を有効にするか、APIキー/接続URLを指定してください")
 
 
-def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, design_dict=None, playwright_obj=None, base_dir=BASE_DIR, log_func=print, theme_step_out=None, commit_theme=False):
-    """指定エンジン(カンマ複数指定対応)＆フォールバック候補でThreads投稿文章を生成する（API優先＋必要時は固定_ai_window利用）"""
+def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, design_dict=None, playwright_obj=None, base_dir=BASE_DIR, log_func=print, theme_step_out=None, commit_theme=False, retry_skip_cfg=None, ng_words=None):
+    """指定エンジン(カンマ複数指定対応)＆フォールバック候補でThreads投稿文章を生成する（同一AI再試行＆NG語句チェック対応）"""
+    rs_cfg = normalize_retry_skip_settings(retry_skip_cfg)
+    same_ai_retry = bool(rs_cfg.get("same_ai_retry", True))
+    max_same_ai_attempts = max(1, int(rs_cfg.get("same_ai_retry_count", 3) or 3)) if same_ai_retry else 1
+    ng_check_enabled = bool(rs_cfg.get("ai_ng_check", True))
+    active_ng_words = ng_words if ng_words is not None else []
+
     local_theme_step = {}
     prompt_text = _build_ai_generation_prompt(
         account_name,
@@ -12190,7 +13500,6 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, design_dict=Non
     model_map = _resolve_engine_models_for_chain(ai_cfg.get("model_name", ""), primaries, chain)
     cred_map = _resolve_engine_credentials_for_chain(ai_cfg.get("api_key_or_url", ""), primaries, chain)
 
-    # フォールバック候補が空欄の場合は「指定エンジン + ログイン不要無料AI(7種) + 開いているAIタブ/ローカルAI + APIキー設定済」を自動選定
     if not raw_fallback:
         login_free_webs = {"duckai", "gemini", "venice", "plai", "deepai", "copilot", "pollinations"}
         runtime_ready = _detect_ready_runtime_engines()
@@ -12202,7 +13511,6 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, design_dict=Non
         chain = filtered_chain or primaries
 
     errors = []
-
     owned_pw = None
     try:
         pw_to_use = playwright_obj
@@ -12211,61 +13519,75 @@ def generate_ai_post_text(account_name, ai_cfg, prompt_row=None, design_dict=Non
             eng_creds = cred_map.get(eng) or [""]
             for mod_val in eng_models:
                 for cred_val in eng_creds:
-                    try:
-                        local_cfg = dict(ai_cfg)
-                        local_cfg["model_name"] = mod_val
-                        local_cfg["api_key_or_url"] = cred_val
+                    local_cfg = dict(ai_cfg)
+                    local_cfg["model_name"] = mod_val
+                    local_cfg["api_key_or_url"] = cred_val
 
-                        parsed_key, parsed_url = _parse_api_key_or_url(cred_val, default_url=AI_ENGINE_DEFAULTS.get(eng, {}).get("api_url", ""))
-                        is_custom_url = bool(parsed_url and parsed_url != AI_ENGINE_DEFAULTS.get(eng, {}).get("api_url", ""))
-                        eng_mode = AI_ENGINE_DEFAULTS.get(eng, {}).get("mode", "")
-                        if eng_mode == "openai" and not parsed_key and not is_custom_url:
-                            continue
-                        needs_pw = (
-                            eng in ("plai", "duckai", "deepai", "venice", "copilot", "chrome_builtin")
-                            or (bool(local_cfg.get("ai_window_sync", True)) and not parsed_key and not is_custom_url and eng_mode not in ("openai", "ollama", "openai_nokey"))
-                        )
-                        if needs_pw and pw_to_use is None and bool(local_cfg.get("ai_window_sync", True)):
-                            from playwright.sync_api import sync_playwright
-                            owned_pw = sync_playwright().start()
-                            pw_to_use = owned_pw
+                    parsed_key, parsed_url = _parse_api_key_or_url(cred_val, default_url=AI_ENGINE_DEFAULTS.get(eng, {}).get("api_url", ""))
+                    is_custom_url = bool(parsed_url and parsed_url != AI_ENGINE_DEFAULTS.get(eng, {}).get("api_url", ""))
+                    eng_mode = AI_ENGINE_DEFAULTS.get(eng, {}).get("mode", "")
+                    if eng_mode == "openai" and not parsed_key and not is_custom_url:
+                        continue
+                    needs_pw = (
+                        eng in ("plai", "duckai", "deepai", "venice", "copilot", "chrome_builtin")
+                        or (bool(local_cfg.get("ai_window_sync", True)) and not parsed_key and not is_custom_url and eng_mode not in ("openai", "ollama", "openai_nokey"))
+                    )
+                    if needs_pw and pw_to_use is None and bool(local_cfg.get("ai_window_sync", True)):
+                        from playwright.sync_api import sync_playwright
+                        owned_pw = sync_playwright().start()
+                        pw_to_use = owned_pw
 
+                    for attempt_no in range(1, max_same_ai_attempts + 1):
                         try:
-                            raw_out = _generate_with_single_engine(
-                                eng, prompt_text, local_cfg, playwright_obj=pw_to_use, base_dir=base_dir, log_func=log_func
-                            )
-                        except Exception as e_gem_rest:
-                            if eng == "gemini" and (parsed_key or is_custom_url) and bool(local_cfg.get("ai_window_sync", True)):
-                                if log_func:
-                                    err_s = str(e_gem_rest).splitlines()[0].strip() if str(e_gem_rest) else str(e_gem_rest)
-                                    log_func(f"[WARN] [{account_name}] gemini API失敗({err_s}) ➔ Gemini Web(ログイン不要)で再試行します")
-                                if pw_to_use is None:
-                                    from playwright.sync_api import sync_playwright
-                                    owned_pw = sync_playwright().start()
-                                    pw_to_use = owned_pw
-                                web_cfg = dict(local_cfg)
-                                web_cfg["api_key_or_url"] = ""
+                            try:
                                 raw_out = _generate_with_single_engine(
-                                    eng, prompt_text, web_cfg, playwright_obj=pw_to_use, base_dir=base_dir, log_func=log_func
+                                    eng, prompt_text, local_cfg, playwright_obj=pw_to_use, base_dir=base_dir, log_func=log_func
                                 )
-                            else:
-                                raise
-                        if _is_ai_refusal_response(raw_out):
-                            raise RuntimeError(f"{eng} が内容制限により生成を拒否したためスキップします")
-                        cleaned = _clean_ai_generated_post_text(raw_out, prompt_text=prompt_text)
-                        if cleaned:
-                            if commit_theme and local_theme_step:
-                                _commit_ai_theme_step(local_theme_step)
-                            if eng_idx > 0 and log_func:
-                                log_func(f"[INFO] [{account_name}] 🔄 自動切替エンジン ({eng}) で投稿文を生成しました")
-                            return cleaned, eng, None
-                        errors.append(f"{eng}: 空の応答")
-                    except Exception as e_eng:
-                        err_summary = str(e_eng).splitlines()[0].strip() if str(e_eng) else str(e_eng)
-                        errors.append(f"{eng}: {err_summary}")
-                        if log_func:
-                            next_hint = f" ➔ 次({chain[eng_idx + 1]})へ自動切替" if eng_idx + 1 < len(chain) else ""
-                            log_func(f"[WARN] [{account_name}] AI生成試行 ({eng}) 失敗: {err_summary}{next_hint}")
+                            except Exception as e_gem_rest:
+                                if eng == "gemini" and (parsed_key or is_custom_url) and bool(local_cfg.get("ai_window_sync", True)):
+                                    if log_func:
+                                        err_s = str(e_gem_rest).splitlines()[0].strip() if str(e_gem_rest) else str(e_gem_rest)
+                                        log_func(f"[WARN] [{account_name}] gemini API失敗({err_s}) ➔ Gemini Web(ログイン不要)で再試行します")
+                                    if pw_to_use is None:
+                                        from playwright.sync_api import sync_playwright
+                                        owned_pw = sync_playwright().start()
+                                        pw_to_use = owned_pw
+                                    web_cfg = dict(local_cfg)
+                                    web_cfg["api_key_or_url"] = ""
+                                    raw_out = _generate_with_single_engine(
+                                        eng, prompt_text, web_cfg, playwright_obj=pw_to_use, base_dir=base_dir, log_func=log_func
+                                    )
+                                else:
+                                    raise
+                            if _is_ai_refusal_response(raw_out):
+                                raise RuntimeError(f"{eng} が生成拒否応答を返したため再試行/スキップします")
+                            if ng_check_enabled and active_ng_words:
+                                ng_hit_raw = _check_ai_ng_phrases(raw_out, active_ng_words)
+                                if ng_hit_raw:
+                                    raise RuntimeError(f"{eng} 出力にNG語句「{ng_hit_raw}」を検出しました")
+                            cleaned = _clean_ai_generated_post_text(raw_out, prompt_text=prompt_text)
+                            if ng_check_enabled and active_ng_words and cleaned:
+                                ng_hit_clean = _check_ai_ng_phrases(cleaned, active_ng_words)
+                                if ng_hit_clean:
+                                    raise RuntimeError(f"{eng} 整形後出力にNG語句「{ng_hit_clean}」を検出しました")
+                            if cleaned:
+                                if commit_theme and local_theme_step:
+                                    _commit_ai_theme_step(local_theme_step)
+                                if eng_idx > 0 and log_func:
+                                    log_func(f"[INFO] [{account_name}] 🔄 自動切替エンジン ({eng}) で投稿文を生成しました")
+                                return cleaned, eng, None
+                            raise RuntimeError(f"{eng}: 空の応答")
+                        except Exception as e_eng:
+                            err_summary = str(e_eng).splitlines()[0].strip() if str(e_eng) else str(e_eng)
+                            errors.append(f"{eng}#{attempt_no}: {err_summary}")
+                            if attempt_no < max_same_ai_attempts:
+                                if log_func:
+                                    log_func(f"[WARN] [{account_name}] 🔁 同一AI再試行 ({eng} {attempt_no}/{max_same_ai_attempts}回目): {err_summary}")
+                                time.sleep(1.0)
+                                continue
+                            if log_func:
+                                next_hint = f" ➔ 次({chain[eng_idx + 1]})へ切替" if eng_idx + 1 < len(chain) else " ➔ スキップ"
+                                log_func(f"[WARN] [{account_name}] AI生成失敗 ({eng} / {attempt_no}回試行): {err_summary}{next_hint}")
         if log_func:
             log_func(f"[WARN] [{account_name}] 💡 安定化ヒント: 無料Webサイト(Duck.ai/DeepAI/Venice等)が制限・認証で不安定な場合は、Excel「AIポスト」でAIエンジンに groq または gemini と無料APIキーを設定するか、AI専用WindowでGemini/ChatGPTに一度ログインしておくと安定動作します。")
         return "", chain[0] if chain else "duckai", " / ".join(errors[:4])
@@ -13337,6 +14659,9 @@ def _workbook_needs_missing_sheets(xlsx_path):
         has_theme = any(not _is_system_sheet_name(s, wb[s]) for s in wb.sheetnames)
         has_ai = any(_is_ai_post_sheet_name(s) for s in wb.sheetnames)
         has_del = any(_is_auto_delete_sheet_name(s) for s in wb.sheetnames)
+        has_ng = any(_is_ai_ng_words_sheet_name(s) for s in wb.sheetnames)
+        has_det = any(_is_detection_settings_sheet_name(s) for s in wb.sheetnames)
+        has_rs = any(_is_retry_skip_settings_sheet_name(s) for s in wb.sheetnames)
         if not has_del:
             for sname in wb.sheetnames:
                 ws_c = wb[sname]
@@ -13346,7 +14671,7 @@ def _workbook_needs_missing_sheets(xlsx_path):
                         break
                 if has_del:
                     break
-        return not (has_theme and has_ai and has_del)
+        return not (has_theme and has_ai and has_del and has_ng and has_det and has_rs)
     except Exception:
         return False
     finally:
@@ -13372,6 +14697,15 @@ def ensure_account_workbook(xlsx_path, account_id, preserve_existing=True):
                 changed = True
             _, created_del = ensure_auto_delete_sheet_in_wb(wb, preserve_existing=True)
             if created_del:
+                changed = True
+            _, created_ng = ensure_ai_ng_words_sheet_in_wb(wb, preserve_existing=True)
+            if created_ng:
+                changed = True
+            _, created_det = ensure_detection_settings_sheet_in_wb(wb, preserve_existing=True)
+            if created_det:
+                changed = True
+            _, created_rs = ensure_retry_skip_sheet_in_wb(wb, preserve_existing=True)
+            if created_rs:
                 changed = True
             if changed:
                 try:
@@ -13483,6 +14817,15 @@ def ensure_account_workbook(xlsx_path, account_id, preserve_existing=True):
         _, created_del = ensure_auto_delete_sheet_in_wb(wb, preserve_existing=False)
         if created_del:
             changed = True
+        _, created_ng = ensure_ai_ng_words_sheet_in_wb(wb, preserve_existing=False)
+        if created_ng:
+            changed = True
+        _, created_det = ensure_detection_settings_sheet_in_wb(wb, preserve_existing=False)
+        if created_det:
+            changed = True
+        _, created_rs = ensure_retry_skip_sheet_in_wb(wb, preserve_existing=False)
+        if created_rs:
+            changed = True
 
         if changed:
             try:
@@ -13505,6 +14848,9 @@ def ensure_account_workbook(xlsx_path, account_id, preserve_existing=True):
     )
     ensure_ai_post_sheet_in_wb(wb, preserve_existing=False)
     ensure_auto_delete_sheet_in_wb(wb, preserve_existing=False)
+    ensure_ai_ng_words_sheet_in_wb(wb, preserve_existing=False)
+    ensure_detection_settings_sheet_in_wb(wb, preserve_existing=False)
+    ensure_retry_skip_sheet_in_wb(wb, preserve_existing=False)
 
     wb.save(xlsx_path)
     return wb
@@ -14538,7 +15884,14 @@ class ThreadsPosterGUI:
         self.cmb_main_account.pack(side="left", padx=(0, 6))
         self.cmb_main_account.bind("<<ComboboxSelected>>", self._on_main_account_changed)
         tk.Button(sel_bar, text="📌 このアカウントだけ有効化", font=("Segoe UI", 8, "bold"), bg="#1e3a8a", fg="#bfdbfe", padx=8, pady=2, relief="flat", cursor="hand2", command=self.activate_only_selected_account).pack(side="left", padx=(0, 6))
-        tk.Button(sel_bar, text="🗑️ 自動削除設定 (固定/AI)", font=("Segoe UI", 8, "bold"), bg="#9f1239", fg="#ffe4e6", padx=10, pady=2, relief="flat", cursor="hand2", command=self.open_auto_delete_manager).pack(side="left")
+
+        safety_bar = tk.Frame(self.info_frame, bg="#18181b")
+        safety_bar.pack(fill="x", pady=(0, 4))
+        tk.Label(safety_bar, text="⚙️ アカウント別詳細設定:", font=("Segoe UI", 8, "bold"), fg="#94a3b8", bg="#18181b").pack(side="left", padx=(0, 6))
+        tk.Button(safety_bar, text="🗑️ 自動削除設定 (固定/AI)", font=("Segoe UI", 8, "bold"), bg="#9f1239", fg="#ffe4e6", padx=9, pady=2, relief="flat", cursor="hand2", command=self.open_auto_delete_manager).pack(side="left", padx=(0, 5))
+        tk.Button(safety_bar, text="🛡️ 検知・ログアウト対策", font=("Segoe UI", 8, "bold"), bg="#312e81", fg="#e0e7ff", padx=9, pady=2, relief="flat", cursor="hand2", command=self.open_detection_settings_manager).pack(side="left", padx=(0, 5))
+        tk.Button(safety_bar, text="🔁 スキップ・再試行設定", font=("Segoe UI", 8, "bold"), bg="#9a3412", fg="#ffedd5", padx=9, pady=2, relief="flat", cursor="hand2", command=self.open_retry_skip_manager).pack(side="left", padx=(0, 5))
+        tk.Button(safety_bar, text="🚫 AI出力NG語句", font=("Segoe UI", 8, "bold"), bg="#831843", fg="#fce7f3", padx=9, pady=2, relief="flat", cursor="hand2", command=self.open_ai_ng_words_manager).pack(side="left")
 
         self.lbl_excel_path = tk.Label(self.info_frame, text="設定ファイル: 読み込み中...", font=("Segoe UI", 9, "bold"), fg="#e4e4e7", bg="#18181b", anchor="w")
         self.lbl_excel_path.pack(fill="x")
@@ -14551,6 +15904,9 @@ class ThreadsPosterGUI:
 
         self.lbl_auto_delete_info = tk.Label(self.info_frame, text="🗑️ 自動削除設定: 未読み込み", font=("Segoe UI", 8, "bold"), fg="#fda4af", bg="#18181b", anchor="w")
         self.lbl_auto_delete_info.pack(fill="x", pady=(2, 0))
+
+        self.lbl_safety_info = tk.Label(self.info_frame, text="🛡️ 検知対策 / 🔁 スキップ再試行 / 🚫 NG語句: 未読み込み", font=("Segoe UI", 8, "bold"), fg="#c4b5fd", bg="#18181b", anchor="w")
+        self.lbl_safety_info.pack(fill="x", pady=(2, 0))
 
         self.chk_auto_loop = tk.Checkbutton(
             self.info_frame,
@@ -14820,11 +16176,13 @@ class ThreadsPosterGUI:
                 self.lbl_account_info.config(text=f"⚠️ {len(disabled_accounts)}件のアカウントが「無効」に設定されています", fg="#fbbf24")
                 self.lbl_posts_info.config(text="―")
                 self.lbl_auto_delete_info.config(text="―", fg="#a1a1aa")
+                self.lbl_safety_info.config(text="―", fg="#a1a1aa")
                 self.log(f"[WARN] ⚠️ アカウント情報.xlsx のアカウント（@{', @'.join(disabled_accounts)}）が「無効」に設定されています。「有効/無効」列を「有効」にして保存してください。")
             else:
                 self.lbl_account_info.config(text="⚠️ 有効なアカウント設定がありません（Excel保存・セル確定をご確認ください）", fg="#f87171")
                 self.lbl_posts_info.config(text="―")
                 self.lbl_auto_delete_info.config(text="―", fg="#a1a1aa")
+                self.lbl_safety_info.config(text="―", fg="#a1a1aa")
                 self.log(f"[WARN] ⚠️ 『{os.path.basename(self.account_config_path)}』に有効なアカウントが検出されませんでした。ExcelでEnterキーを押してセル入力を確定し、上書き保存（Ctrl+S）してから「🔄 Excel再読込」を押してください。")
             return
 
@@ -14874,6 +16232,7 @@ class ThreadsPosterGUI:
         if not posts_file or not os.path.exists(posts_file):
             self.lbl_posts_info.config(text=f"⚠️ 投稿ファイル '{first_id}.xlsx' が見つかりません", fg="#fbbf24")
             self.lbl_auto_delete_info.config(text="🗑️ 自動削除設定: 投稿Excel未検出", fg="#a1a1aa")
+            self.lbl_safety_info.config(text="🛡️ 検知対策 / 🔁 スキップ再試行 / 🚫 NG語句: 投稿Excel未検出", fg="#a1a1aa")
             if not silent:
                 self.log(f"[WARN] 投稿データファイル '{first_id}.xlsx' が見つかりません。")
             return
@@ -14946,11 +16305,26 @@ class ThreadsPosterGUI:
 
         auto_del_cfg = read_auto_delete_settings_from_xlsx(posts_file)
         del_summary = format_auto_delete_summary(auto_del_cfg)
-        q_del_cnt = len(load_pending_deletes(os.path.join(BASE_DIR, "chrome_profiles", first_prof)))
+        prof_full_dir = os.path.join(BASE_DIR, "chrome_profiles", first_prof)
+        q_del_cnt = len(load_pending_deletes(prof_full_dir))
         q_suffix = f" | 削除予約待機: {q_del_cnt}件" if q_del_cnt > 0 else ""
         self.lbl_auto_delete_info.config(
             text=f"🗑️ 自動削除設定 (@{first_id}): {del_summary}{q_suffix}",
             fg=("#fda4af" if (auto_del_cfg["fixed"]["enabled"] or auto_del_cfg["ai"]["enabled"]) else "#a1a1aa"),
+        )
+
+        det_cfg = read_detection_settings_from_xlsx(posts_file)
+        rs_cfg = read_retry_skip_settings_from_xlsx(posts_file)
+        ng_items = read_ai_ng_words_from_xlsx(posts_file)
+        ng_on_cnt = sum(1 for x in ng_items if _parse_auto_delete_bool(x.get("enabled", True)))
+        skip_db_cnt = count_skip_db_entries(prof_full_dir)
+        self.lbl_safety_info.config(
+            text=(
+                f"🛡️ 検知対策: [{format_detection_summary(det_cfg)}] | "
+                f"🔁 スキップ設定: [{format_retry_skip_summary(rs_cfg)}] | "
+                f"🚫 NG語句: {ng_on_cnt}/{len(ng_items)}件有効 (スキップDB: {skip_db_cnt}件)"
+            ),
+            fg="#c4b5fd",
         )
 
         self.lbl_posts_info.config(
@@ -14958,7 +16332,7 @@ class ThreadsPosterGUI:
             fg="#38bdf8"
         )
         if not silent:
-            self.log(f"[INFO] 投稿ファイル '{os.path.basename(posts_file)}' 読み込み完了: 固定未投稿 {len(unposted)} 件 / {ai_badge} / 自動削除[{del_summary}] / テーマシート({len(theme_map)}種): [{theme_names_txt}]")
+            self.log(f"[INFO] 投稿ファイル '{os.path.basename(posts_file)}' 読み込み完了: 固定未投稿 {len(unposted)} 件 / {ai_badge} / 自動削除[{del_summary}] / 検知対策[{format_detection_summary(det_cfg)}] / テーマシート({len(theme_map)}種): [{theme_names_txt}]")
             if interval_txt or mode_txt:
                 self.log(f"[INFO] [{first_id}] {os.path.basename(posts_file)} から設定を適用: 間隔={interval_txt or 'デフォルト'}, モード={mode_txt}, プロファイル={prof_txt}")
 
@@ -17758,6 +19132,510 @@ class ThreadsPosterGUI:
         cmb_acc.bind("<<ComboboxSelected>>", _load_target_account)
         _load_target_account()
 
+    def open_detection_settings_manager(self):
+        """『検知・ログアウト対策設定』をアカウント別に編集・保存する専用ダイアログ"""
+        all_accounts = read_excel_records(self.account_config_path) if os.path.exists(self.account_config_path) else []
+        valid_accounts = [
+            str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip().lstrip("@")
+            for acc in all_accounts
+            if str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip() not in ("", "nan", "None")
+        ]
+        if not valid_accounts:
+            messagebox.showwarning("警告", "アカウント情報.xlsx にアカウントが見つかりません。")
+            return
+
+        sel_rec = self._get_selected_account_record()
+        default_acc = str(sel_rec.get("アカウントID") or sel_rec.get("アカウント名") or "").strip().lstrip("@") if sel_rec else valid_accounts[0]
+        if default_acc not in valid_accounts:
+            default_acc = valid_accounts[0]
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("🛡️ アカウント別 検知・ログアウト対策設定")
+        dialog.geometry("880x620")
+        dialog.minsize(780, 560)
+        dialog.configure(bg="#18181b")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        hdr = tk.Frame(dialog, bg="#1e1b4b", padx=16, pady=12)
+        hdr.pack(side="top", fill="x")
+        tk.Label(hdr, text="🛡️ 検知・ログアウト対策設定（ブラウザ環境＆ウォームアップ）", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#1e1b4b").pack(side="left")
+
+        acc_bar = tk.Frame(dialog, bg="#18181b", padx=16, pady=8)
+        acc_bar.pack(side="top", fill="x")
+        tk.Label(acc_bar, text="🎯 対象アカウント (@):", font=("Segoe UI", 9, "bold"), fg="#facc15", bg="#18181b").pack(side="left")
+        var_acc = tk.StringVar(value=default_acc)
+        cmb_acc = ttk.Combobox(acc_bar, textvariable=var_acc, values=valid_accounts, state="readonly", width=24)
+        cmb_acc.pack(side="left", padx=(6, 12))
+        lbl_xlsx = tk.Label(acc_bar, text="", font=("Segoe UI", 9), fg="#38bdf8", bg="#18181b")
+        lbl_xlsx.pack(side="left")
+
+        btm_bar = tk.Frame(dialog, bg="#09090b", padx=16, pady=10)
+        btm_bar.pack(side="bottom", fill="x")
+        lbl_status = tk.Label(btm_bar, text="設定は <アカウント名>.xlsx の『検知・ログアウト対策設定』シートに保存されます。", font=("Segoe UI", 9), fg="#94a3b8", bg="#09090b")
+        lbl_status.pack(side="left")
+        tk.Button(btm_bar, text="閉じる", bg="#27272a", fg="#ffffff", font=("Segoe UI", 9, "bold"), padx=14, pady=5, relief="flat", cursor="hand2", command=dialog.destroy).pack(side="right", padx=(6, 0))
+
+        body = tk.Frame(dialog, bg="#18181b", padx=16, pady=6)
+        body.pack(side="top", fill="both", expand=True)
+
+        var_map = {}
+        for d in DETECTION_SETTING_DEFS:
+            card = tk.Frame(body, bg="#1e1b4b", padx=12, pady=8, highlightbackground="#312e81", highlightthickness=1)
+            card.pack(fill="x", pady=4)
+            v = tk.BooleanVar(value=bool(d["default"]))
+            var_map[d["key"]] = v
+            top_r = tk.Frame(card, bg="#1e1b4b")
+            top_r.pack(fill="x")
+            tk.Label(top_r, text=d["label"], font=("Segoe UI", 10, "bold"), fg="#ede9fe", bg="#1e1b4b").pack(side="left")
+            lbl_badge = tk.Label(top_r, text="1=ON" if d["default"] else "0=OFF", font=("Segoe UI", 9, "bold"), fg="#34d399" if d["default"] else "#fb7185", bg="#09090b", padx=8, pady=2)
+            lbl_badge.pack(side="right")
+
+            def _make_cb(bv=v, lb=lbl_badge):
+                def _upd(*_):
+                    lb.config(text="1=ON" if bv.get() else "0=OFF", fg="#34d399" if bv.get() else "#fb7185")
+                return _upd
+
+            v.trace_add("write", _make_cb())
+            chk = tk.Checkbutton(
+                top_r,
+                text="有効 (1=ON)",
+                variable=v,
+                bg="#1e1b4b",
+                fg="#e0e7ff",
+                activebackground="#1e1b4b",
+                activeforeground="#ffffff",
+                selectcolor="#09090b",
+                font=("Segoe UI", 9, "bold"),
+                cursor="hand2",
+            )
+            chk.pack(side="right", padx=(0, 10))
+            tk.Label(card, text=d["description"], font=("Segoe UI", 8), fg="#cbd5e1", bg="#1e1b4b", anchor="w", justify="left", wraplength=790).pack(fill="x", pady=(4, 0))
+
+        def _collect():
+            return normalize_detection_settings({k: var_map[k].get() for k in var_map})
+
+        def _load_target_account(event=None):
+            aid = var_acc.get().strip().lstrip("@")
+            pf = self._find_posts_file(aid)
+            if pf and os.path.exists(pf):
+                cfg = read_detection_settings_from_xlsx(pf)
+                lbl_xlsx.config(text=f"📄 {os.path.basename(pf)}", fg="#38bdf8")
+            else:
+                cfg = dict(DEFAULT_DETECTION_SETTINGS)
+                lbl_xlsx.config(text=f"⚠️ {aid}.xlsx 未作成 (保存時に作成)", fg="#fbbf24")
+            for k, bv in var_map.items():
+                bv.set(bool(cfg.get(k, True)))
+
+        def _save_current():
+            aid = var_acc.get().strip().lstrip("@")
+            pf = self._find_posts_file(aid)
+            if not pf or not os.path.exists(pf):
+                pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                wb_n = ensure_account_workbook(pf, aid)
+                wb_n.close()
+            payload = _collect()
+            if save_detection_settings_to_xlsx(pf, payload):
+                summ = format_detection_summary(payload)
+                lbl_status.config(text=f"✅ @{aid} に保存しました: {summ}", fg="#34d399")
+                self.log(f"[SUCCESS] 🛡️ [@{aid}] 検知・ログアウト対策設定を保存しました: {summ}")
+                self.var_selected_main_account.set(f"@{aid}")
+                self.load_excel_data(silent=True)
+            else:
+                messagebox.showerror("保存エラー", f"『{os.path.basename(pf)}』への保存に失敗しました。", parent=dialog)
+
+        def _apply_all():
+            payload = _collect()
+            summ = format_detection_summary(payload)
+            if not messagebox.askyesno("全アカウントへ一括適用", f"現在の設定（{summ}）を全 {len(valid_accounts)} 件のアカウントへ一括保存しますか？", parent=dialog):
+                return
+            ok_cnt = 0
+            for aid in valid_accounts:
+                pf = self._find_posts_file(aid)
+                if not pf or not os.path.exists(pf):
+                    pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                    wb_n = ensure_account_workbook(pf, aid)
+                    wb_n.close()
+                if save_detection_settings_to_xlsx(pf, payload):
+                    ok_cnt += 1
+            lbl_status.config(text=f"✅ 全 {ok_cnt} 件のアカウントへ一括保存しました！", fg="#34d399")
+            self.log(f"[SUCCESS] 🛡️ 全 {ok_cnt} 件のアカウントへ検知・ログアウト対策設定を一括保存しました: {summ}")
+            self.load_excel_data(silent=True)
+
+        def _reset_defaults():
+            for d in DETECTION_SETTING_DEFS:
+                var_map[d["key"]].set(bool(d["default"]))
+
+        btn_row = tk.Frame(body, bg="#18181b")
+        btn_row.pack(fill="x", pady=(8, 0))
+        tk.Button(btn_row, text="💾 このアカウントに保存", font=("Segoe UI", 10, "bold"), bg="#059669", fg="#ffffff", padx=16, pady=6, relief="flat", cursor="hand2", command=_save_current).pack(side="left", padx=(0, 8))
+        tk.Button(btn_row, text="📋 全アカウントへ一括適用", font=("Segoe UI", 9, "bold"), bg="#0284c7", fg="#ffffff", padx=12, pady=6, relief="flat", cursor="hand2", command=_apply_all).pack(side="left", padx=(0, 8))
+        tk.Button(btn_row, text="↩️ 推奨デフォルトへ戻す", font=("Segoe UI", 9, "bold"), bg="#3f3f46", fg="#f4f4f5", padx=12, pady=6, relief="flat", cursor="hand2", command=_reset_defaults).pack(side="right")
+
+        cmb_acc.bind("<<ComboboxSelected>>", _load_target_account)
+        _load_target_account()
+
+    def open_retry_skip_manager(self):
+        """『スキップ・再試行設定』専用ページ（検知対策とは別ページ・別シートに分離管理）"""
+        all_accounts = read_excel_records(self.account_config_path) if os.path.exists(self.account_config_path) else []
+        valid_accounts = [
+            str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip().lstrip("@")
+            for acc in all_accounts
+            if str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip() not in ("", "nan", "None")
+        ]
+        if not valid_accounts:
+            messagebox.showwarning("警告", "アカウント情報.xlsx にアカウントが見つかりません。")
+            return
+
+        sel_rec = self._get_selected_account_record()
+        default_acc = str(sel_rec.get("アカウントID") or sel_rec.get("アカウント名") or "").strip().lstrip("@") if sel_rec else valid_accounts[0]
+        if default_acc not in valid_accounts:
+            default_acc = valid_accounts[0]
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("🔁 アカウント別 スキップ・再試行設定（専用ページ）")
+        dialog.geometry("900x670")
+        dialog.minsize(800, 600)
+        dialog.configure(bg="#18181b")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        hdr = tk.Frame(dialog, bg="#7c2d12", padx=16, pady=12)
+        hdr.pack(side="top", fill="x")
+        tk.Label(hdr, text="🔁 スキップ・再試行設定（再試行回数・スキップ時待機時間・DB登録）", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#7c2d12").pack(side="left")
+
+        acc_bar = tk.Frame(dialog, bg="#18181b", padx=16, pady=8)
+        acc_bar.pack(side="top", fill="x")
+        tk.Label(acc_bar, text="🎯 対象アカウント (@):", font=("Segoe UI", 9, "bold"), fg="#facc15", bg="#18181b").pack(side="left")
+        var_acc = tk.StringVar(value=default_acc)
+        cmb_acc = ttk.Combobox(acc_bar, textvariable=var_acc, values=valid_accounts, state="readonly", width=24)
+        cmb_acc.pack(side="left", padx=(6, 12))
+        lbl_xlsx = tk.Label(acc_bar, text="", font=("Segoe UI", 9), fg="#38bdf8", bg="#18181b")
+        lbl_xlsx.pack(side="left")
+        lbl_db = tk.Label(acc_bar, text="スキップDB: 0 件", font=("Segoe UI", 9, "bold"), fg="#fbbf24", bg="#18181b")
+        lbl_db.pack(side="right")
+
+        btm_bar = tk.Frame(dialog, bg="#09090b", padx=16, pady=10)
+        btm_bar.pack(side="bottom", fill="x")
+        lbl_status = tk.Label(btm_bar, text="設定は <アカウント名>.xlsx の別シート『スキップ・再試行設定』に保存されます。", font=("Segoe UI", 9), fg="#94a3b8", bg="#09090b")
+        lbl_status.pack(side="left")
+        tk.Button(btm_bar, text="閉じる", bg="#27272a", fg="#ffffff", font=("Segoe UI", 9, "bold"), padx=14, pady=5, relief="flat", cursor="hand2", command=dialog.destroy).pack(side="right", padx=(6, 0))
+
+        body = tk.Frame(dialog, bg="#18181b", padx=16, pady=6)
+        body.pack(side="top", fill="both", expand=True)
+
+        var_map = {}
+        for d in RETRY_SKIP_SETTING_DEFS:
+            is_pink = bool(d.get("is_pink"))
+            card_bg = "#3b0724" if is_pink else "#27170e"
+            card_bd = "#9d174d" if is_pink else "#9a3412"
+            lbl_fg = "#ffe4e6" if is_pink else "#fef3c7"
+            card = tk.Frame(body, bg=card_bg, padx=12, pady=7, highlightbackground=card_bd, highlightthickness=1)
+            card.pack(fill="x", pady=3)
+            top_r = tk.Frame(card, bg=card_bg)
+            top_r.pack(fill="x")
+            tk.Label(top_r, text=d["label"], font=("Segoe UI", 10, "bold"), fg=lbl_fg, bg=card_bg).pack(side="left")
+
+            if d["kind"] == "bool":
+                v = tk.BooleanVar(value=bool(d["default"]))
+                var_map[d["key"]] = v
+                lbl_b = tk.Label(top_r, text=_format_on_off_label(d["default"]), font=("Segoe UI", 9, "bold"), fg="#34d399" if d["default"] else "#fb7185", bg="#09090b", padx=8, pady=2)
+                lbl_b.pack(side="right")
+
+                def _make_b_cb(bv=v, lb=lbl_b):
+                    def _upd(*_):
+                        lb.config(text="1=ON" if bv.get() else "0=OFF", fg="#34d399" if bv.get() else "#fb7185")
+                    return _upd
+
+                v.trace_add("write", _make_b_cb())
+                tk.Checkbutton(
+                    top_r,
+                    text="有効 (1=ON)",
+                    variable=v,
+                    bg=card_bg,
+                    fg=lbl_fg,
+                    activebackground=card_bg,
+                    activeforeground="#ffffff",
+                    selectcolor="#09090b",
+                    font=("Segoe UI", 9, "bold"),
+                    cursor="hand2",
+                ).pack(side="right", padx=(0, 10))
+            else:
+                v = tk.StringVar(value=str(d["default"]))
+                var_map[d["key"]] = v
+                tk.Entry(top_r, textvariable=v, width=10, justify="center", bg="#09090b", fg="#ffffff", insertbackground="#ffffff", font=("Segoe UI", 10, "bold"), relief="solid", bd=1).pack(side="right")
+
+            tk.Label(card, text=d["description"], font=("Segoe UI", 8), fg="#e2e8f0", bg=card_bg, anchor="w", justify="left", wraplength=810).pack(fill="x", pady=(3, 0))
+
+        def _get_prof_dir_for_aid(aid):
+            pf = self._find_posts_file(aid)
+            custom_s = read_account_settings_from_post_file(pf) if (pf and os.path.exists(pf)) else {}
+            acc_match = next((a for a in all_accounts if str(a.get("アカウントID") or a.get("アカウント名") or "").strip().lstrip("@").lower() == aid.lower()), {"アカウントID": aid})
+            _, _, _, prof_d = _resolve_profile_dir_for_account(acc_match, custom_settings=custom_s)
+            return pf, prof_d
+
+        def _collect():
+            raw = {}
+            for d in RETRY_SKIP_SETTING_DEFS:
+                raw[d["key"]] = var_map[d["key"]].get()
+            return normalize_retry_skip_settings(raw)
+
+        def _load_target_account(event=None):
+            aid = var_acc.get().strip().lstrip("@")
+            pf, prof_d = _get_prof_dir_for_aid(aid)
+            if pf and os.path.exists(pf):
+                cfg = read_retry_skip_settings_from_xlsx(pf)
+                lbl_xlsx.config(text=f"📄 {os.path.basename(pf)}", fg="#38bdf8")
+            else:
+                cfg = dict(DEFAULT_RETRY_SKIP_SETTINGS)
+                lbl_xlsx.config(text=f"⚠️ {aid}.xlsx 未作成 (保存時に作成)", fg="#fbbf24")
+            for d in RETRY_SKIP_SETTING_DEFS:
+                k = d["key"]
+                if d["kind"] == "bool":
+                    var_map[k].set(bool(cfg.get(k, d["default"])))
+                else:
+                    var_map[k].set(str(cfg.get(k, d["default"])))
+            lbl_db.config(text=f"スキップDB: {count_skip_db_entries(prof_d)} 件")
+
+        def _save_current():
+            aid = var_acc.get().strip().lstrip("@")
+            pf = self._find_posts_file(aid)
+            if not pf or not os.path.exists(pf):
+                pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                wb_n = ensure_account_workbook(pf, aid)
+                wb_n.close()
+            payload = _collect()
+            if save_retry_skip_settings_to_xlsx(pf, payload):
+                summ = format_retry_skip_summary(payload)
+                lbl_status.config(text=f"✅ @{aid} に保存しました: {summ}", fg="#34d399")
+                self.log(f"[SUCCESS] 🔁 [@{aid}] スキップ・再試行設定を保存しました: {summ}")
+                self.var_selected_main_account.set(f"@{aid}")
+                self.load_excel_data(silent=True)
+            else:
+                messagebox.showerror("保存エラー", f"『{os.path.basename(pf)}』への保存に失敗しました。", parent=dialog)
+
+        def _apply_all():
+            payload = _collect()
+            summ = format_retry_skip_summary(payload)
+            if not messagebox.askyesno("全アカウントへ一括適用", f"現在の設定（{summ}）を全 {len(valid_accounts)} 件のアカウントへ一括保存しますか？", parent=dialog):
+                return
+            ok_cnt = 0
+            for aid in valid_accounts:
+                pf = self._find_posts_file(aid)
+                if not pf or not os.path.exists(pf):
+                    pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                    wb_n = ensure_account_workbook(pf, aid)
+                    wb_n.close()
+                if save_retry_skip_settings_to_xlsx(pf, payload):
+                    ok_cnt += 1
+            lbl_status.config(text=f"✅ 全 {ok_cnt} 件のアカウントへ一括保存しました！", fg="#34d399")
+            self.log(f"[SUCCESS] 🔁 全 {ok_cnt} 件のアカウントへスキップ・再試行設定を一括保存しました: {summ}")
+            self.load_excel_data(silent=True)
+
+        def _clear_skip_db():
+            aid = var_acc.get().strip().lstrip("@")
+            _, prof_d = _get_prof_dir_for_aid(aid)
+            cur_cnt = count_skip_db_entries(prof_d)
+            if cur_cnt == 0:
+                messagebox.showinfo("確認", f"@{aid} のスキップ履歴DBは空です。", parent=dialog)
+                return
+            if messagebox.askyesno("スキップ履歴DBのクリア", f"@{aid} のスキップ履歴DB ({cur_cnt}件) を全削除して再試行可能にしますか？", parent=dialog):
+                cleared = clear_skip_db(prof_d)
+                lbl_db.config(text="スキップDB: 0 件")
+                self.log(f"[INFO] 🧹 [@{aid}] スキップ履歴DBをクリアしました ({cleared}件)。")
+                self.load_excel_data(silent=True)
+
+        btn_row = tk.Frame(body, bg="#18181b")
+        btn_row.pack(fill="x", pady=(8, 0))
+        tk.Button(btn_row, text="💾 このアカウントに保存", font=("Segoe UI", 10, "bold"), bg="#059669", fg="#ffffff", padx=16, pady=6, relief="flat", cursor="hand2", command=_save_current).pack(side="left", padx=(0, 8))
+        tk.Button(btn_row, text="📋 全アカウントへ一括適用", font=("Segoe UI", 9, "bold"), bg="#0284c7", fg="#ffffff", padx=12, pady=6, relief="flat", cursor="hand2", command=_apply_all).pack(side="left", padx=(0, 8))
+        tk.Button(btn_row, text="🧹 スキップ履歴DBをクリア", font=("Segoe UI", 9, "bold"), bg="#3f3f46", fg="#f4f4f5", padx=12, pady=6, relief="flat", cursor="hand2", command=_clear_skip_db).pack(side="right")
+
+        cmb_acc.bind("<<ComboboxSelected>>", _load_target_account)
+        _load_target_account()
+
+    def open_ai_ng_words_manager(self):
+        """『AI出力NG語句』をアカウント別に登録・有効切替・削除・保存する専用ダイアログ"""
+        all_accounts = read_excel_records(self.account_config_path) if os.path.exists(self.account_config_path) else []
+        valid_accounts = [
+            str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip().lstrip("@")
+            for acc in all_accounts
+            if str(acc.get("アカウントID") or acc.get("アカウント名") or "").strip() not in ("", "nan", "None")
+        ]
+        if not valid_accounts:
+            messagebox.showwarning("警告", "アカウント情報.xlsx にアカウントが見つかりません。")
+            return
+
+        sel_rec = self._get_selected_account_record()
+        default_acc = str(sel_rec.get("アカウントID") or sel_rec.get("アカウント名") or "").strip().lstrip("@") if sel_rec else valid_accounts[0]
+        if default_acc not in valid_accounts:
+            default_acc = valid_accounts[0]
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("🚫 アカウント別 AI出力NG語句管理")
+        dialog.geometry("880x640")
+        dialog.minsize(780, 560)
+        dialog.configure(bg="#18181b")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        hdr = tk.Frame(dialog, bg="#881337", padx=16, pady=12)
+        hdr.pack(side="top", fill="x")
+        tk.Label(hdr, text="🚫 AI出力NG語句管理（生成文章に含まれたらスキップ・再試行）", font=("Segoe UI", 12, "bold"), fg="#ffffff", bg="#881337").pack(side="left")
+
+        acc_bar = tk.Frame(dialog, bg="#18181b", padx=16, pady=8)
+        acc_bar.pack(side="top", fill="x")
+        tk.Label(acc_bar, text="🎯 対象アカウント (@):", font=("Segoe UI", 9, "bold"), fg="#facc15", bg="#18181b").pack(side="left")
+        var_acc = tk.StringVar(value=default_acc)
+        cmb_acc = ttk.Combobox(acc_bar, textvariable=var_acc, values=valid_accounts, state="readonly", width=24)
+        cmb_acc.pack(side="left", padx=(6, 12))
+        lbl_xlsx = tk.Label(acc_bar, text="", font=("Segoe UI", 9), fg="#38bdf8", bg="#18181b")
+        lbl_xlsx.pack(side="left")
+
+        btm_bar = tk.Frame(dialog, bg="#09090b", padx=16, pady=10)
+        btm_bar.pack(side="bottom", fill="x")
+        lbl_status = tk.Label(btm_bar, text="設定は <アカウント名>.xlsx の『AI出力NG語句』シートに保存されます。", font=("Segoe UI", 9), fg="#94a3b8", bg="#09090b")
+        lbl_status.pack(side="left")
+        tk.Button(btm_bar, text="閉じる", bg="#27272a", fg="#ffffff", font=("Segoe UI", 9, "bold"), padx=14, pady=5, relief="flat", cursor="hand2", command=dialog.destroy).pack(side="right", padx=(6, 0))
+
+        body = tk.Frame(dialog, bg="#18181b", padx=16, pady=6)
+        body.pack(side="top", fill="both", expand=True)
+
+        add_bar = tk.Frame(body, bg="#27272a", padx=10, pady=8)
+        add_bar.pack(fill="x", pady=(0, 8))
+        tk.Label(add_bar, text="NG語句:", font=("Segoe UI", 9, "bold"), fg="#ffe4e6", bg="#27272a").pack(side="left")
+        var_phrase = tk.StringVar()
+        tk.Entry(add_bar, textvariable=var_phrase, width=28, bg="#09090b", fg="#ffffff", insertbackground="#ffffff", font=("Segoe UI", 9)).pack(side="left", padx=(4, 10))
+        var_en = tk.BooleanVar(value=True)
+        tk.Checkbutton(add_bar, text="1=ON", variable=var_en, bg="#27272a", fg="#34d399", selectcolor="#09090b", activebackground="#27272a", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 10))
+        tk.Label(add_bar, text="メモ:", font=("Segoe UI", 9), fg="#cbd5e1", bg="#27272a").pack(side="left")
+        var_memo = tk.StringVar()
+        tk.Entry(add_bar, textvariable=var_memo, width=24, bg="#09090b", fg="#ffffff", insertbackground="#ffffff", font=("Segoe UI", 9)).pack(side="left", padx=(4, 10))
+
+        ng_state = {"items": []}
+        tree_wrap = tk.Frame(body, bg="#18181b")
+        tree_wrap.pack(fill="both", expand=True)
+        cols = ("phrase", "enabled", "memo")
+        tree = ttk.Treeview(tree_wrap, columns=cols, show="headings", height=13)
+        tree.heading("phrase", text="NG語句（AI出力に含まれたらスキップ）")
+        tree.heading("enabled", text="有効(1=ON/0=OFF)")
+        tree.heading("memo", text="メモ・備考")
+        tree.column("phrase", width=330)
+        tree.column("enabled", width=130, anchor="center")
+        tree.column("memo", width=320)
+        scr = ttk.Scrollbar(tree_wrap, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scr.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scr.pack(side="right", fill="y")
+
+        def _refresh_tree():
+            for iid in tree.get_children():
+                tree.delete(iid)
+            for idx, it in enumerate(ng_state["items"]):
+                tree.insert("", "end", iid=str(idx), values=(it["phrase"], _format_on_off_label(it["enabled"]), it["memo"]))
+
+        def _add_or_update_item():
+            p_txt = var_phrase.get().strip()
+            if not p_txt:
+                messagebox.showwarning("入力不足", "NG語句を入力してください。", parent=dialog)
+                return
+            m_txt = var_memo.get().strip()
+            en_b = bool(var_en.get())
+            for it in ng_state["items"]:
+                if it["phrase"] == p_txt:
+                    it["enabled"] = en_b
+                    it["memo"] = m_txt
+                    _refresh_tree()
+                    var_phrase.set("")
+                    var_memo.set("")
+                    return
+            ng_state["items"].append({"phrase": p_txt, "enabled": en_b, "memo": m_txt})
+            _refresh_tree()
+            var_phrase.set("")
+            var_memo.set("")
+
+        def _toggle_selected(event=None):
+            sel = tree.selection()
+            if not sel:
+                return
+            for iid in sel:
+                idx = int(iid)
+                if 0 <= idx < len(ng_state["items"]):
+                    ng_state["items"][idx]["enabled"] = not bool(ng_state["items"][idx]["enabled"])
+            _refresh_tree()
+
+        def _delete_selected():
+            sel = tree.selection()
+            if not sel:
+                return
+            idxs = sorted([int(i) for i in sel], reverse=True)
+            for idx in idxs:
+                if 0 <= idx < len(ng_state["items"]):
+                    ng_state["items"].pop(idx)
+            _refresh_tree()
+
+        def _restore_defaults():
+            ng_state["items"] = [dict(it) for it in DEFAULT_AI_NG_WORDS]
+            _refresh_tree()
+
+        tk.Button(add_bar, text="＋ 追加 / 更新", font=("Segoe UI", 9, "bold"), bg="#be185d", fg="#ffffff", padx=10, pady=3, relief="flat", cursor="hand2", command=_add_or_update_item).pack(side="left")
+        tree.bind("<Double-1>", _toggle_selected)
+
+        def _load_target_account(event=None):
+            aid = var_acc.get().strip().lstrip("@")
+            pf = self._find_posts_file(aid)
+            if pf and os.path.exists(pf):
+                ng_state["items"] = read_ai_ng_words_from_xlsx(pf)
+                lbl_xlsx.config(text=f"📄 {os.path.basename(pf)}", fg="#38bdf8")
+            else:
+                ng_state["items"] = [dict(it) for it in DEFAULT_AI_NG_WORDS]
+                lbl_xlsx.config(text=f"⚠️ {aid}.xlsx 未作成 (保存時に作成)", fg="#fbbf24")
+            _refresh_tree()
+
+        def _save_current():
+            aid = var_acc.get().strip().lstrip("@")
+            pf = self._find_posts_file(aid)
+            if not pf or not os.path.exists(pf):
+                pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                wb_n = ensure_account_workbook(pf, aid)
+                wb_n.close()
+            if save_ai_ng_words_to_xlsx(pf, ng_state["items"]):
+                on_cnt = sum(1 for x in ng_state["items"] if x["enabled"])
+                lbl_status.config(text=f"✅ @{aid} に保存しました ({on_cnt}/{len(ng_state['items'])}件有効)", fg="#34d399")
+                self.log(f"[SUCCESS] 🚫 [@{aid}] AI出力NG語句を保存しました ({on_cnt}/{len(ng_state['items'])}件有効)")
+                self.var_selected_main_account.set(f"@{aid}")
+                self.load_excel_data(silent=True)
+            else:
+                messagebox.showerror("保存エラー", f"『{os.path.basename(pf)}』への保存に失敗しました。", parent=dialog)
+
+        def _apply_all():
+            on_cnt = sum(1 for x in ng_state["items"] if x["enabled"])
+            if not messagebox.askyesno("全アカウントへ一括適用", f"現在のNG語句リスト ({on_cnt}/{len(ng_state['items'])}件有効) を全 {len(valid_accounts)} 件のアカウントへ一括保存しますか？", parent=dialog):
+                return
+            ok_cnt = 0
+            for aid in valid_accounts:
+                pf = self._find_posts_file(aid)
+                if not pf or not os.path.exists(pf):
+                    pf = os.path.join(BASE_DIR, f"{sanitize_account_folder_name(aid)}.xlsx")
+                    wb_n = ensure_account_workbook(pf, aid)
+                    wb_n.close()
+                if save_ai_ng_words_to_xlsx(pf, ng_state["items"]):
+                    ok_cnt += 1
+            lbl_status.config(text=f"✅ 全 {ok_cnt} 件のアカウントへ一括保存しました！", fg="#34d399")
+            self.log(f"[SUCCESS] 🚫 全 {ok_cnt} 件のアカウントへAI出力NG語句を一括保存しました。")
+            self.load_excel_data(silent=True)
+
+        btn_row = tk.Frame(body, bg="#18181b")
+        btn_row.pack(fill="x", pady=(8, 0))
+        tk.Button(btn_row, text="💾 このアカウントに保存", font=("Segoe UI", 10, "bold"), bg="#059669", fg="#ffffff", padx=14, pady=6, relief="flat", cursor="hand2", command=_save_current).pack(side="left", padx=(0, 6))
+        tk.Button(btn_row, text="📋 全アカウントへ一括適用", font=("Segoe UI", 9, "bold"), bg="#0284c7", fg="#ffffff", padx=10, pady=6, relief="flat", cursor="hand2", command=_apply_all).pack(side="left", padx=(0, 6))
+        tk.Button(btn_row, text="🔄 選択ON/OFF切替", font=("Segoe UI", 9, "bold"), bg="#7e22ce", fg="#ffffff", padx=10, pady=6, relief="flat", cursor="hand2", command=_toggle_selected).pack(side="left", padx=(0, 6))
+        tk.Button(btn_row, text="🗑️ 選択削除", font=("Segoe UI", 9, "bold"), bg="#9f1239", fg="#ffffff", padx=10, pady=6, relief="flat", cursor="hand2", command=_delete_selected).pack(side="left", padx=(0, 6))
+        tk.Button(btn_row, text="↩️ 初期11件に戻す", font=("Segoe UI", 9, "bold"), bg="#3f3f46", fg="#f4f4f5", padx=10, pady=6, relief="flat", cursor="hand2", command=_restore_defaults).pack(side="right")
+
+        cmb_acc.bind("<<ComboboxSelected>>", _load_target_account)
+        _load_target_account()
+
     def open_ai_post_manager(self):
         """固定ポストとは完全独立したアカウント別『AIポスト』設定・プロンプト・テスト生成ダイアログ"""
         all_accounts = read_excel_records(self.account_config_path) if os.path.exists(self.account_config_path) else []
@@ -18526,10 +20404,23 @@ class ThreadsPosterGUI:
             except Exception:
                 pass
         proxy_str = extract_proxy_from_account(account)
+        det_cfg = read_detection_settings_from_xlsx(posts_file) if (posts_file and os.path.exists(posts_file)) else dict(DEFAULT_DETECTION_SETTINGS)
+        guard_ok, guard_token, _ = acquire_concurrent_account_lock(
+            profile_dir, account_name=account_name, concurrent_guard=det_cfg.get("concurrent_guard", True), log_func=self.log
+        )
+        if not guard_ok:
+            return
         context = None
         page = None
         try:
-            context = safe_launch_persistent_context(p, profile_dir, headless=False, log_func=self.log, proxy_str=proxy_str)
+            context = safe_launch_persistent_context(
+                p,
+                profile_dir,
+                headless=(not det_cfg.get("show_browser", True)),
+                log_func=self.log,
+                proxy_str=proxy_str,
+                stealth_enabled=det_cfg.get("stealth_consistency", True),
+            )
             self.current_context = context
             page = context.pages[0] if context.pages else context.new_page()
             self.current_page = page
@@ -18578,6 +20469,7 @@ class ThreadsPosterGUI:
                     context.close()
                 except Exception:
                     pass
+            release_concurrent_account_lock(profile_dir, guard_token)
             self.current_context = None
             self.current_page = None
             _THREAD_LOG_LOCAL.account_name = ""
@@ -18855,6 +20747,9 @@ class ThreadsPosterGUI:
                     iv_disp = target_state.get("last_interval_label") or "設定値"
                     if target_state.get("last_post_ok", False):
                         self.log(f"[INFO] 🤖 @{acc_name} [AIポスト] の処理完了（間隔: {iv_disp}）。アカウント窓を完全終了しました（固定AI専用Windowは維持）。次回AI予定: {next_ai_dt.strftime('%H:%M:%S')} (約{rem_min}分後)")
+                    elif target_state.get("last_ai_skipped", False):
+                        w_disp = "0秒(即次へ)" if wait_sec == 0 else (f"約{wait_sec // 60}分" if wait_sec >= 60 else f"{wait_sec}秒")
+                        self.log(f"[WARN] ⏭️ @{acc_name} [AIポスト] は生成スキップ条件により見送りました（スキップ時待機: {w_disp} / 次回予定: {next_ai_dt.strftime('%H:%M:%S')}）。")
                     else:
                         self.log(f"[WARN] ⚠️ @{acc_name} [AIポスト] は今回エラー/未完了のためリトライ待機に入ります。次回予定: {next_ai_dt.strftime('%H:%M:%S')} (約{rem_min}分後)")
                 else:
@@ -19073,9 +20968,22 @@ class ThreadsPosterGUI:
         context = None
         row_idx = post_item["_row_idx"]
         post_id = post_item.get("ID") or post_item.get("id") or row_idx - 1
+        det_cfg = read_detection_settings_from_xlsx(posts_file) if (posts_file and os.path.exists(posts_file)) else dict(DEFAULT_DETECTION_SETTINGS)
+        guard_ok, guard_token, _ = acquire_concurrent_account_lock(
+            profile_dir, account_name=account_name, concurrent_guard=det_cfg.get("concurrent_guard", True), log_func=self.log
+        )
+        if not guard_ok:
+            return 180
 
         try:
-            context = safe_launch_persistent_context(p, profile_dir, headless=False, log_func=self.log, proxy_str=proxy_str)
+            context = safe_launch_persistent_context(
+                p,
+                profile_dir,
+                headless=(not det_cfg.get("show_browser", True)),
+                log_func=self.log,
+                proxy_str=proxy_str,
+                stealth_enabled=det_cfg.get("stealth_consistency", True),
+            )
             self.current_context = context
             page = context.pages[0] if context.pages else context.new_page()
             self.current_page = page
@@ -19183,22 +21091,23 @@ class ThreadsPosterGUI:
                 return 0
 
             fp_migration = get_or_create_fingerprint(profile_dir)
-            if fp_migration.get("needs_migration_warmup"):
-                self.log(f"[INFO] 🛡️ [{account_name}] 別PC/VPS移行直後のため、Metaロック対策として約15秒間のウォームアップ閲覧を実行します...")
-                perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
-                for _wm in range(6):
-                    if not self.is_running or self.stop_requested:
-                        self._wait_for_user_in_open_browser(page, context, account_name, profile_dir)
-                        return 0
-                    time.sleep(1.0)
-                try:
-                    fp_migration["needs_migration_warmup"] = False
-                    with open(os.path.join(profile_dir, "fingerprint.json"), "w", encoding="utf-8") as _fp_w:
-                        json.dump(fp_migration, _fp_w, ensure_ascii=False, indent=2)
-                except Exception:
-                    pass
-            elif self.var_stealth_patrol.get():
-                perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
+            if det_cfg.get("startup_warmup", True):
+                if fp_migration.get("needs_migration_warmup"):
+                    self.log(f"[INFO] 🛡️ [{account_name}] 別PC/VPS移行直後のため、Metaロック対策として約15秒間のウォームアップ閲覧を実行します...")
+                    perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
+                    for _wm in range(6):
+                        if not self.is_running or self.stop_requested:
+                            self._wait_for_user_in_open_browser(page, context, account_name, profile_dir)
+                            return 0
+                        time.sleep(1.0)
+                    try:
+                        fp_migration["needs_migration_warmup"] = False
+                        with open(os.path.join(profile_dir, "fingerprint.json"), "w", encoding="utf-8") as _fp_w:
+                            json.dump(fp_migration, _fp_w, ensure_ascii=False, indent=2)
+                    except Exception:
+                        pass
+                elif self.var_stealth_patrol.get():
+                    perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
 
             if not self.is_running or self.stop_requested:
                 self._wait_for_user_in_open_browser(page, context, account_name, profile_dir)
@@ -19359,6 +21268,7 @@ class ThreadsPosterGUI:
                 except Exception:
                     pass
                 time.sleep(0.8)
+            release_concurrent_account_lock(profile_dir, guard_token)
             self.current_context = None
             self.current_page = None
             _THREAD_LOG_LOCAL.account_name = ""
@@ -19402,10 +21312,23 @@ class ThreadsPosterGUI:
 
         self.log(f"[{account_name}] 🌅 日常つぶやき【{slot_name}】({time_slot}) 自動投稿を開始（スピンタックス＆動的日付展開済: {post_text[:35]}...）")
         proxy_str = extract_proxy_from_account(account)
+        det_cfg = read_detection_settings_from_xlsx(posts_file) if (posts_file and os.path.exists(posts_file)) else dict(DEFAULT_DETECTION_SETTINGS)
+        guard_ok, guard_token, _ = acquire_concurrent_account_lock(
+            profile_dir, account_name=account_name, concurrent_guard=det_cfg.get("concurrent_guard", True), log_func=self.log
+        )
+        if not guard_ok:
+            return False
         context = None
         page = None
         try:
-            context = safe_launch_persistent_context(p, profile_dir, headless=False, log_func=self.log, proxy_str=proxy_str)
+            context = safe_launch_persistent_context(
+                p,
+                profile_dir,
+                headless=(not det_cfg.get("show_browser", True)),
+                log_func=self.log,
+                proxy_str=proxy_str,
+                stealth_enabled=det_cfg.get("stealth_consistency", True),
+            )
             self.current_context = context
             page = context.pages[0] if context.pages else context.new_page()
             self.current_page = page
@@ -19475,7 +21398,7 @@ class ThreadsPosterGUI:
                 self._wait_for_user_in_open_browser(page, context, account_name, profile_dir)
                 return False
 
-            if self.var_stealth_patrol.get():
+            if det_cfg.get("startup_warmup", True) and self.var_stealth_patrol.get():
                 perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
 
             if not self.is_running or self.stop_requested:
@@ -19540,6 +21463,7 @@ class ThreadsPosterGUI:
                     context.close()
                 except Exception:
                     pass
+            release_concurrent_account_lock(profile_dir, guard_token)
             self.current_context = None
             self.current_page = None
             _THREAD_LOG_LOCAL.account_name = ""
@@ -19548,22 +21472,38 @@ class ThreadsPosterGUI:
         if not isinstance(row_dict, dict):
             return False
         st = str(row_dict.get("status") or "").strip()
-        if any(x in st for x in ("完了", "投稿済", "削除")):
+        if any(x in st for x in ("完了", "投稿済", "削除", "スキップ")):
             return False
         if st in ("", "指示待機", "未投稿", "待機", "pending"):
             return bool(str(row_dict.get("prompt") or "").strip())
         return False
 
-    def _has_pending_ai_post_work(self, ai_cfg, posts_file=None, account_name="", allow_reset=True):
+    def _has_pending_ai_post_work(self, ai_cfg, posts_file=None, account_name="", allow_reset=True, profile_dir=None, rs_cfg=None):
         if not isinstance(ai_cfg, dict) or not ai_cfg.get("enabled"):
             return False
+        if rs_cfg is None and posts_file and os.path.exists(posts_file):
+            rs_cfg = read_retry_skip_settings_from_xlsx(posts_file)
+        if profile_dir is None and account_name and posts_file and os.path.exists(posts_file):
+            try:
+                cs = read_account_settings_from_post_file(posts_file)
+                _, _, _, profile_dir = _resolve_profile_dir_for_account({"アカウントID": account_name}, custom_settings=cs)
+            except Exception:
+                profile_dir = None
+        use_skip_db = bool((rs_cfg or {}).get("register_skip_db", False) and profile_dir)
+        rows = ai_cfg.get("rows") or []
+        pending_rows = []
+        for r in rows:
+            if not self._is_pending_ai_row(r):
+                continue
+            if use_skip_db and is_target_in_skip_db(profile_dir, _build_ai_skip_target_key(r)):
+                continue
+            pending_rows.append(r)
+        if pending_rows:
+            return True
         sections = ai_cfg.get("prompt_sections") or {}
         if any(str(v or "").strip() for v in sections.values()):
             return True
         if str(ai_cfg.get("memo") or "").strip():
-            return True
-        rows = ai_cfg.get("rows") or []
-        if any(self._is_pending_ai_row(r) for r in rows):
             return True
         if allow_reset and self.var_auto_loop.get() and posts_file:
             reset_cnt = reset_ai_post_rows_silent(posts_file)
@@ -19584,6 +21524,7 @@ class ThreadsPosterGUI:
             account_name = acc_state["name"]
             posts_file = acc_state["posts_file"]
             acc_state["last_post_ok"] = False
+            acc_state["last_ai_skipped"] = False
             _THREAD_LOG_LOCAL.account_name = sanitize_account_folder_name(account_name)
             get_account_images_dir(account_name, create=True)
 
@@ -19605,13 +21546,38 @@ class ThreadsPosterGUI:
             if not ai_cfg.get("enabled"):
                 return 300
 
+            det_cfg = read_detection_settings_from_xlsx(posts_file)
+            rs_cfg = read_retry_skip_settings_from_xlsx(posts_file)
+            ng_words = read_ai_ng_words_from_xlsx(posts_file)
+
+            design_dict = load_account_design_from_xlsx(posts_file, account_id=account_name)
+            custom_settings = read_account_settings_from_post_file(posts_file) if (posts_file and os.path.exists(posts_file)) else {}
+            _, _, prof_name, profile_dir = _resolve_profile_dir_for_account(account, custom_settings=custom_settings)
+            if prof_name == AI_WINDOW_PROFILE_NAME:
+                prof_name = sanitize_account_folder_name(account_name) or "account_default"
+                profile_dir = os.path.join(BASE_DIR, "chrome_profiles", prof_name)
+            os.makedirs(profile_dir, exist_ok=True)
+            proxy_str = extract_proxy_from_account(account)
+
             min_delay = int(ai_cfg.get("min_interval_sec") or 7200)
             max_delay = int(ai_cfg.get("max_interval_sec") or 21600)
             interval_label = ai_cfg.get("interval_str") or "120〜360分"
             acc_state["last_interval_label"] = interval_label
 
             rows = ai_cfg.get("rows") or []
-            pending_rows = [r for r in rows if self._is_pending_ai_row(r)]
+            pending_rows_raw = [r for r in rows if self._is_pending_ai_row(r)]
+            use_skip_db = bool(rs_cfg.get("register_skip_db", False))
+            if use_skip_db:
+                pending_rows = []
+                for r in pending_rows_raw:
+                    rk = _build_ai_skip_target_key(r)
+                    if is_target_in_skip_db(profile_dir, rk):
+                        self.log(f"[INFO] ⏭️ [{account_name}] AI指示行 #{r.get('id') or r.get('_row_idx')} はスキップDB登録済のため除外します。")
+                    else:
+                        pending_rows.append(r)
+            else:
+                pending_rows = pending_rows_raw
+
             sections = ai_cfg.get("prompt_sections") or {}
             has_sections = any(str(v or "").strip() for v in sections.values()) or bool(str(ai_cfg.get("memo") or "").strip())
             if rows and not pending_rows and not has_sections:
@@ -19621,9 +21587,12 @@ class ThreadsPosterGUI:
                         self.log(f"[INFO] 🔁 [{account_name}] AIポスト待機行リセット ({reset_cnt}件)。")
                         ai_cfg = read_ai_post_config_from_xlsx(posts_file)
                         rows = ai_cfg.get("rows") or []
-                        pending_rows = [r for r in rows if self._is_pending_ai_row(r)]
+                        pending_rows = [
+                            r for r in rows
+                            if self._is_pending_ai_row(r) and (not use_skip_db or not is_target_in_skip_db(profile_dir, _build_ai_skip_target_key(r)))
+                        ]
                 if not pending_rows:
-                    self.log(f"[INFO] [{account_name}] AIポストの設定プロンプトが空です。")
+                    self.log(f"[INFO] [{account_name}] 実行可能なAIポスト指示がありません。")
                     return 1800
 
             chosen_row = pending_rows[0] if pending_rows else None
@@ -19643,17 +21612,52 @@ class ThreadsPosterGUI:
             text_content = ""
             used_engine = _parse_engine_list(ai_cfg.get("engine") or "duckai", default_fallback="duckai")[0]
 
-            design_dict = load_account_design_from_xlsx(posts_file, account_id=account_name)
-            custom_settings = read_account_settings_from_post_file(posts_file) if (posts_file and os.path.exists(posts_file)) else {}
-            _, _, prof_name, profile_dir = _resolve_profile_dir_for_account(account, custom_settings=custom_settings)
-            if prof_name == AI_WINDOW_PROFILE_NAME:
-                prof_name = sanitize_account_folder_name(account_name) or "account_default"
-                profile_dir = os.path.join(BASE_DIR, "chrome_profiles", prof_name)
-            os.makedirs(profile_dir, exist_ok=True)
-            proxy_str = extract_proxy_from_account(account)
+            def _calc_skip_wait_sec():
+                w_min_s = max(0.0, float(rs_cfg.get("skip_wait_min_minutes", 0) or 0) * 60.0)
+                w_max_s = max(w_min_s, float(rs_cfg.get("skip_wait_max_minutes", 0) or 0) * 60.0)
+                if w_max_s <= 0:
+                    return 0
+                return max(0, int(round(random.uniform(w_min_s, w_max_s))))
+
+            def _handle_ai_skip(reason_msg, engine_nm, theme_note_val=""):
+                acc_state["last_ai_skipped"] = True
+                target_k = _build_ai_skip_target_key(chosen_row, prompt_text_src)
+                if rs_cfg.get("register_skip_db", False):
+                    register_skipped_target_in_db(profile_dir, target_k, source_type="ai", reason=reason_msg, prompt_preview=prompt_text_src)
+                    self.log(f"[INFO] 💾 [{account_name}] スキップ時DB登録(ON)のため、対象をスキップ履歴DBに登録しました（以後の巡回から除外）。")
+                    if row_idx is not None:
+                        record_ai_post_result_in_xlsx(
+                            posts_file,
+                            row_idx=row_idx,
+                            prompt_text=prompt_text_src,
+                            topic=raw_topic,
+                            delete_after=del_spec,
+                            generated_text="",
+                            engine_used=engine_nm,
+                            status="スキップ",
+                            finish_time=None,
+                            error_msg=reason_msg,
+                            theme_note=theme_note_val,
+                        )
+                else:
+                    if row_idx is not None:
+                        record_ai_post_result_in_xlsx(
+                            posts_file,
+                            row_idx=row_idx,
+                            prompt_text=prompt_text_src,
+                            topic=raw_topic,
+                            delete_after=del_spec,
+                            generated_text="",
+                            engine_used=engine_nm,
+                            status="指示待機",
+                            finish_time=None,
+                            error_msg=f"[再試行可] {reason_msg}",
+                            theme_note=theme_note_val,
+                        )
+                return _calc_skip_wait_sec()
 
             # ステップ1: 固定AIウィンドウ(またはAPI)で投稿文章を生成（アカウント窓とは完全に別タイミング・別ウィンドウ）
-            self.log(f"[INFO] 🤖 [{account_name}] AIポスト生成開始: エンジン={ai_cfg.get('engine')} | AI専用Window連携={'ON(固定:_ai_window)' if ai_cfg.get('ai_window_sync', True) else 'OFF(APIのみ)'} | 投稿先プロファイル=chrome_profiles/{prof_name}")
+            self.log(f"[INFO] 🤖 [{account_name}] AIポスト生成開始: エンジン={ai_cfg.get('engine')} | {format_retry_skip_summary(rs_cfg)} | 投稿先=chrome_profiles/{prof_name}")
             active_theme_step = {}
             gen_text, used_engine, gen_err = generate_ai_post_text(
                 account_name,
@@ -19665,44 +21669,25 @@ class ThreadsPosterGUI:
                 log_func=self.log,
                 theme_step_out=active_theme_step,
                 commit_theme=False,
+                retry_skip_cfg=rs_cfg,
+                ng_words=ng_words,
             )
             active_theme_note = active_theme_step.get("step_label", "")
             if not gen_text:
                 err_msg = gen_err or "AI文章生成に失敗しました"
-                self.log(f"[ERROR] [{account_name}] AIポスト生成エラー ({used_engine}): {err_msg}")
-                record_ai_post_result_in_xlsx(
-                    posts_file,
-                    row_idx=row_idx,
-                    prompt_text=prompt_text_src,
-                    topic=raw_topic,
-                    delete_after=del_spec,
-                    generated_text="",
-                    engine_used=used_engine,
-                    status="エラー",
-                    finish_time=None,
-                    error_msg=err_msg,
-                    theme_note=active_theme_note,
-                )
-                return 300
+                self.log(f"[WARN] [{account_name}] AIポスト生成スキップ ({used_engine}): {err_msg}")
+                return _handle_ai_skip(err_msg, used_engine, active_theme_note)
 
             text_content = _strip_ai_urls_and_citations(expand_spintax_and_placeholders(gen_text)).strip()
-            if not text_content or len(text_content) < 10 or _is_ai_pending_placeholder(text_content) or _is_ai_refusal_response(text_content):
-                err_msg = "AI文章の出力が未完了または無効な内容のためスレッズへの投稿を中止しました"
-                self.log(f"[ERROR] [{account_name}] {err_msg} ({used_engine})")
-                record_ai_post_result_in_xlsx(
-                    posts_file,
-                    row_idx=row_idx,
-                    prompt_text=prompt_text_src,
-                    topic=raw_topic,
-                    delete_after=del_spec,
-                    generated_text="",
-                    engine_used=used_engine,
-                    status="エラー",
-                    finish_time=None,
-                    error_msg=err_msg,
-                    theme_note=active_theme_note,
+            matched_ng_post = _check_ai_ng_phrases(text_content, ng_words) if rs_cfg.get("ai_ng_check", True) else None
+            if not text_content or len(text_content) < 10 or _is_ai_pending_placeholder(text_content) or _is_ai_refusal_response(text_content) or matched_ng_post:
+                err_msg = (
+                    f"AI出力NG語句「{matched_ng_post}」を含んでいたため送信をスキップしました"
+                    if matched_ng_post
+                    else "AI文章の出力が未完了または無効な内容のためスレッズへの投稿をスキップしました"
                 )
-                return 300
+                self.log(f"[WARN] [{account_name}] {err_msg} ({used_engine})")
+                return _handle_ai_skip(err_msg, used_engine, active_theme_note)
 
             target_topic, ai_topic_step = _select_topic_step(
                 raw_topic,
@@ -19714,6 +21699,12 @@ class ThreadsPosterGUI:
             )
 
             # ステップ2: AI文章の出力完了・確定を確認したうえで、アカウント専用Threadsブラウザを起動して投稿
+            guard_ok, guard_token, _ = acquire_concurrent_account_lock(
+                profile_dir, account_name=account_name, concurrent_guard=det_cfg.get("concurrent_guard", True), log_func=self.log
+            )
+            if not guard_ok:
+                return 180
+
             self.log(f"[INFO] 🪟 [{account_name}] AI文章の出力完了を確認 ({len(text_content)}文字 / 使用AI: {used_engine}) ➔ アカウント別Window (chrome_profiles/{prof_name}) を起動してスレッズへ投稿します...")
             for lk in ["SingletonLock", "SingletonCookie", "SingletonSocket"]:
                 try:
@@ -19726,7 +21717,14 @@ class ThreadsPosterGUI:
             context = None
             page = None
             try:
-                context = safe_launch_persistent_context(p, profile_dir, headless=False, log_func=self.log, proxy_str=proxy_str)
+                context = safe_launch_persistent_context(
+                    p,
+                    profile_dir,
+                    headless=(not det_cfg.get("show_browser", True)),
+                    log_func=self.log,
+                    proxy_str=proxy_str,
+                    stealth_enabled=det_cfg.get("stealth_consistency", True),
+                )
                 self.current_context = context
                 page = context.pages[0] if context.pages else context.new_page()
                 self.current_page = page
@@ -19775,7 +21773,7 @@ class ThreadsPosterGUI:
                     account["auth_token"] = fresh_tok
                     acc_state["account"]["auth_token"] = fresh_tok
 
-                if self.var_stealth_patrol.get():
+                if det_cfg.get("startup_warmup", True) and self.var_stealth_patrol.get():
                     perform_stealth_feed_patrol(page, account_name, log_func=self.log, abort_check=lambda: not self.is_running or self.stop_requested)
 
                 if not self.is_running or self.stop_requested:
@@ -19869,6 +21867,7 @@ class ThreadsPosterGUI:
                     except Exception:
                         pass
                     time.sleep(0.8)
+                release_concurrent_account_lock(profile_dir, guard_token)
                 self.current_context = None
                 self.current_page = None
                 _THREAD_LOG_LOCAL.account_name = ""
@@ -20025,7 +22024,21 @@ class ThreadsPosterGUI:
 
         os.makedirs(profile_dir, exist_ok=True)
         proxy_str = extract_proxy_from_account(account)
-        context = safe_launch_persistent_context(p, profile_dir, headless=False, log_func=self.log, proxy_str=proxy_str)
+        det_cfg = read_detection_settings_from_xlsx(posts_file) if (posts_file and os.path.exists(posts_file)) else dict(DEFAULT_DETECTION_SETTINGS)
+        guard_ok, guard_token, _ = acquire_concurrent_account_lock(
+            profile_dir, account_name=account_name, concurrent_guard=det_cfg.get("concurrent_guard", True), log_func=self.log
+        )
+        if not guard_ok:
+            _run_seq_ai_once()
+            return
+        context = safe_launch_persistent_context(
+            p,
+            profile_dir,
+            headless=(not det_cfg.get("show_browser", True)),
+            log_func=self.log,
+            proxy_str=proxy_str,
+            stealth_enabled=det_cfg.get("stealth_consistency", True),
+        )
 
         session_token = str(account.get("auth_token") or account.get("Authトークン_sessionid") or account.get("sessionid") or "").strip()
         if session_token:
@@ -20074,12 +22087,20 @@ class ThreadsPosterGUI:
                     rem_wait_s = int(max(0, (t_next_legacy - datetime.now()).total_seconds()))
                     if rem_wait_s > 0:
                         self.log(f"[*] 【テーマ「{post_theme_key}」】同テーマ次回まで {rem_wait_s} 秒待機中...")
-                        for _w_i in range(rem_wait_s):
-                            if not self.is_running:
-                                break
-                            if _w_i % 5 == 0 and get_due_pending_deletes(profile_dir):
+
+                        def _legacy_tick_1(_el):
+                            if _el % 5 == 0 and get_due_pending_deletes(profile_dir):
                                 self._process_due_deletes_in_open_page(page, context, legacy_acc_state, profile_dir, restore_home=True)
-                            time.sleep(1)
+
+                        perform_idle_warmup_wait(
+                            page,
+                            account_name,
+                            rem_wait_s,
+                            idle_warmup=det_cfg.get("idle_warmup", True),
+                            log_func=self.log,
+                            abort_check=lambda: not self.is_running,
+                            tick_callback=_legacy_tick_1,
+                        )
                         if not self.is_running:
                             break
                 post_theme = post_sched["theme"]
@@ -20128,7 +22149,7 @@ class ThreadsPosterGUI:
                         pass
 
                     # 提案新機能1: 投稿前のステルス巡回（ウォーミングアップ閲覧）
-                    if self.var_stealth_patrol.get():
+                    if det_cfg.get("startup_warmup", True) and self.var_stealth_patrol.get():
                         perform_stealth_feed_patrol(page, account_name, log_func=self.log)
 
                     # 2. 2段階フェイルセーフ投稿を実行
@@ -20174,12 +22195,20 @@ class ThreadsPosterGUI:
                             self.log(f"[*] BAN防止のため {wait_sec} 秒 (約 {wait_sec // 60} 分) 待機中... (テーマ設定ポスト間隔: {post_interval_label})")
                         else:
                             self.log(f"[*] BAN防止のため {wait_sec} 秒待機中... (テーマ設定ポスト間隔: {post_interval_label})")
-                        for _w_i in range(wait_sec):
-                            if not self.is_running:
-                                break
-                            if _w_i % 5 == 0 and get_due_pending_deletes(profile_dir):
+
+                        def _legacy_tick_2(_el):
+                            if _el % 5 == 0 and get_due_pending_deletes(profile_dir):
                                 self._process_due_deletes_in_open_page(page, context, legacy_acc_state, profile_dir, restore_home=True)
-                            time.sleep(1)
+
+                        perform_idle_warmup_wait(
+                            page,
+                            account_name,
+                            wait_sec,
+                            idle_warmup=det_cfg.get("idle_warmup", True),
+                            log_func=self.log,
+                            abort_check=lambda: not self.is_running,
+                            tick_callback=_legacy_tick_2,
+                        )
 
                 except Exception as post_err:
                     consecutive_account_errors += 1
@@ -20264,6 +22293,7 @@ class ThreadsPosterGUI:
                 context.close()
             except Exception:
                 pass
+            release_concurrent_account_lock(profile_dir, guard_token)
             time.sleep(1.0)
             _run_seq_ai_once()
             _THREAD_LOG_LOCAL.account_name = ""

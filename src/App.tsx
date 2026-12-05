@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { AccountInfo, AccountDesignProfile, AccountAutoDeleteConfig, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
+import { AccountInfo, AccountDesignProfile, AccountAutoDeleteConfig, AiNgWordItem, DetectionSettingsConfig, RetrySkipSettingsConfig, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
 import { initialAccounts, initialPosts, initialDailySlots, initialSettings } from './data/initialData';
 import { Header } from './components/Header';
 import { AccountSelector } from './components/AccountSelector';
@@ -14,10 +14,13 @@ import { ThreadsPreview } from './components/ThreadsPreview';
 import { ConsoleLogs } from './components/ConsoleLogs';
 import { SessionModal } from './components/SessionModal';
 import { exportAccountWorkbook, exportAccountsConfigWorkbook, parseExcelFile } from './utils/excelUtils';
-import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates, formatAutoDeleteRuleSpec, formatAutoDeleteSummaryText } from './utils/spintax';
+import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates, formatAutoDeleteRuleSpec, formatAutoDeleteSummaryText, formatDetectionSummaryText, formatRetrySkipSummaryText } from './utils/spintax';
 import { DownloadCenter } from './components/DownloadCenter';
 import { GeneratorStudio } from './components/GeneratorStudio';
 import { AiPostStudio } from './components/AiPostStudio';
+import { DetectionSettingsPage } from './components/DetectionSettingsPage';
+import { RetrySkipSettingsPage } from './components/RetrySkipSettingsPage';
+import { AiNgWordsPage } from './components/AiNgWordsPage';
 import { RAW_THREADS_GUI_APP_PY, RAW_PROFILE_LAUNCHER_PY, RAW_PROFILE_EDITOR_PY } from './data/rawScript';
 import { 
   FileSpreadsheet, 
@@ -30,7 +33,10 @@ import {
   Package,
   Rocket,
   Wand2,
-  Bot
+  Bot,
+  ShieldCheck,
+  RefreshCw,
+  ShieldBan
 } from 'lucide-react';
 
 export default function App() {
@@ -96,7 +102,7 @@ export default function App() {
   const [isStealthing, setIsStealthing] = useState(false);
   const [statusText, setStatusText] = useState('待機中 (Excel読込済)');
   const [countdownSeconds, setCountdownSeconds] = useState(0);
-  const [activeTab, setActiveTab] = useState<'posts' | 'ai-posts' | 'generator' | 'preview' | 'logs' | 'accounts' | 'downloads'>('generator');
+  const [activeTab, setActiveTab] = useState<'posts' | 'ai-posts' | 'detection' | 'retry-skip' | 'ng-words' | 'generator' | 'preview' | 'logs' | 'accounts' | 'downloads'>('generator');
   const [generatedImagesMap, setGeneratedImagesMap] = useState<Record<string, Record<string, string>>>({});
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
   const deleteTimersRef = useRef<number[]>([]);
@@ -553,6 +559,9 @@ export default function App() {
               ...(existing?.aiPostConfig ? { aiPostConfig: existing.aiPostConfig } : {}),
               ...(existing?.aiPostHistory ? { aiPostHistory: existing.aiPostHistory } : {}),
               ...(existing?.autoDeleteConfig ? { autoDeleteConfig: existing.autoDeleteConfig } : {}),
+              ...(existing?.detectionSettings ? { detectionSettings: existing.detectionSettings } : {}),
+              ...(existing?.retrySkipSettings ? { retrySkipSettings: existing.retrySkipSettings } : {}),
+              ...(existing?.aiNgWords ? { aiNgWords: existing.aiNgWords } : {}),
             };
           });
           setSelectedAccountId(merged[0].id);
@@ -601,6 +610,48 @@ export default function App() {
         addLog(
           'SUCCESS',
           `🗑️ [@${currentAccount.id}] 『自動削除設定』を読み込みました（${formatAutoDeleteSummaryText(parsed.autoDeleteConfig)}）`
+        );
+      }
+
+      if (parsed.detectionSettings) {
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === currentAccount.id
+              ? { ...acc, detectionSettings: parsed.detectionSettings }
+              : acc
+          )
+        );
+        addLog(
+          'SUCCESS',
+          `🛡️ [@${currentAccount.id}] 『検知・ログアウト対策設定』を読み込みました（${formatDetectionSummaryText(parsed.detectionSettings)}）`
+        );
+      }
+
+      if (parsed.retrySkipSettings) {
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === currentAccount.id
+              ? { ...acc, retrySkipSettings: parsed.retrySkipSettings }
+              : acc
+          )
+        );
+        addLog(
+          'SUCCESS',
+          `🔁 [@${currentAccount.id}] 『スキップ・再試行設定』を読み込みました（${formatRetrySkipSummaryText(parsed.retrySkipSettings)}）`
+        );
+      }
+
+      if (parsed.aiNgWords && parsed.aiNgWords.length > 0) {
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === currentAccount.id
+              ? { ...acc, aiNgWords: parsed.aiNgWords }
+              : acc
+          )
+        );
+        addLog(
+          'SUCCESS',
+          `🚫 [@${currentAccount.id}] 『AI出力NG語句』を ${parsed.aiNgWords.length} 件読み込みました！`
         );
       }
 
@@ -867,6 +918,42 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => setActiveTab('detection')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'detection'
+                ? 'bg-indigo-700 text-white font-bold border border-indigo-400 shadow-sm'
+                : 'text-indigo-300 hover:text-white hover:bg-indigo-950/60 border border-indigo-500/30'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-indigo-300" />
+            <span>🛡️ 検知・ログアウト対策</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('retry-skip')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'retry-skip'
+                ? 'bg-amber-700 text-white font-bold border border-amber-400 shadow-sm'
+                : 'text-amber-300 hover:text-white hover:bg-amber-950/60 border border-amber-500/30'
+            }`}
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
+            <span>🔁 スキップ・再試行設定</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('ng-words')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'ng-words'
+                ? 'bg-rose-700 text-white font-bold border border-rose-400 shadow-sm'
+                : 'text-rose-300 hover:text-white hover:bg-rose-950/60 border border-rose-500/30'
+            }`}
+          >
+            <ShieldBan className="w-3.5 h-3.5 text-rose-300" />
+            <span>🚫 AI出力NG語句</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('preview')}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'preview'
@@ -973,6 +1060,87 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'detection' && (
+            <DetectionSettingsPage
+              currentAccount={currentAccount}
+              onUpdateDetectionSettings={(accountId: string, cfg: DetectionSettingsConfig) => {
+                setAccounts((prev) =>
+                  prev.map((acc) =>
+                    acc.id === accountId ? { ...acc, detectionSettings: cfg } : acc
+                  )
+                );
+              }}
+              onApplyToAllAccounts={(cfg: DetectionSettingsConfig) => {
+                setAccounts((prev) => prev.map((acc) => ({ ...acc, detectionSettings: cfg })));
+                addLog('SUCCESS', `🛡️ 全アカウントに『検知・ログアウト対策設定』（${formatDetectionSummaryText(cfg)}）を一括適用しました。`);
+              }}
+              onExportAccountExcel={() => {
+                void handleExportExcel();
+              }}
+              onLog={(level, message) => addLog(level, message)}
+            />
+          )}
+
+          {activeTab === 'retry-skip' && (
+            <RetrySkipSettingsPage
+              currentAccount={currentAccount}
+              onUpdateRetrySkipSettings={(accountId: string, cfg: RetrySkipSettingsConfig) => {
+                setAccounts((prev) =>
+                  prev.map((acc) =>
+                    acc.id === accountId ? { ...acc, retrySkipSettings: cfg } : acc
+                  )
+                );
+              }}
+              onApplyToAllAccounts={(cfg: RetrySkipSettingsConfig) => {
+                setAccounts((prev) => prev.map((acc) => ({ ...acc, retrySkipSettings: cfg })));
+                addLog('SUCCESS', `🔁 全アカウントに『スキップ・再試行設定』（${formatRetrySkipSummaryText(cfg)}）を一括適用しました。`);
+              }}
+              onClearSkipDb={(accountId: string) => {
+                setAccounts((prev) =>
+                  prev.map((acc) =>
+                    acc.id === accountId
+                      ? {
+                          ...acc,
+                          skippedHistoryCount: 0,
+                          aiPostHistory: (acc.aiPostHistory || []).map((h) =>
+                            h.status === 'スキップ' ? { ...h, status: '指示待機', errorMessage: undefined } : h
+                          ),
+                        }
+                      : acc
+                  )
+                );
+                addLog('SUCCESS', `🗑️ [@${accountId}] スキップ状態・スキップDBカウントをリセットしました。`);
+              }}
+              onExportAccountExcel={() => {
+                void handleExportExcel();
+              }}
+              onNavigateToNgWords={() => setActiveTab('ng-words')}
+              onLog={(level, message) => addLog(level, message)}
+            />
+          )}
+
+          {activeTab === 'ng-words' && (
+            <AiNgWordsPage
+              currentAccount={currentAccount}
+              onUpdateNgWords={(accountId: string, words: AiNgWordItem[]) => {
+                setAccounts((prev) =>
+                  prev.map((acc) =>
+                    acc.id === accountId ? { ...acc, aiNgWords: words } : acc
+                  )
+                );
+              }}
+              onApplyToAllAccounts={(words: AiNgWordItem[]) => {
+                setAccounts((prev) => prev.map((acc) => ({ ...acc, aiNgWords: words })));
+                addLog('SUCCESS', `🚫 全アカウントに『AI出力NG語句』(${words.length}件) を一括適用しました。`);
+              }}
+              onExportAccountExcel={() => {
+                void handleExportExcel();
+              }}
+              onNavigateToRetrySkip={() => setActiveTab('retry-skip')}
+              onLog={(level, message) => addLog(level, message)}
+            />
+          )}
+
           {activeTab === 'generator' && (
             <GeneratorStudio
               currentAccount={currentAccount}
@@ -1063,7 +1231,7 @@ export default function App() {
                       <th className="py-2.5 px-3">Chromeプロファイル (自動生成)</th>
                       <th className="py-2.5 px-3">sessionid (セッションCookie)</th>
                       <th className="py-2.5 px-3">待機間隔</th>
-                      <th className="py-2.5 px-3">自動削除設定 (固定 / AI)</th>
+                      <th className="py-2.5 px-3">自動削除 / 保護・再試行</th>
                       <th className="py-2.5 px-3">未投稿 / 総数</th>
                       <th className="py-2.5 px-3 text-right">Excel出力</th>
                     </tr>
@@ -1124,16 +1292,26 @@ export default function App() {
                           <td className="py-2.5 px-3 text-zinc-300">
                             {acc.minIntervalMinutes}〜{acc.maxIntervalMinutes}分
                           </td>
-                          <td className="py-2.5 px-3 text-[11px]">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
-                                acc.autoDeleteConfig?.fixed?.enabled || acc.autoDeleteConfig?.ai?.enabled
-                                  ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
-                                  : 'bg-zinc-950 border-zinc-800 text-zinc-500'
-                              }`}
-                            >
-                              {formatAutoDeleteSummaryText(acc.autoDeleteConfig)}
-                            </span>
+                          <td className="py-2.5 px-3 text-[11px] space-y-1">
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                                  acc.autoDeleteConfig?.fixed?.enabled || acc.autoDeleteConfig?.ai?.enabled
+                                    ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                                    : 'bg-zinc-950 border-zinc-800 text-zinc-500'
+                                }`}
+                              >
+                                {formatAutoDeleteSummaryText(acc.autoDeleteConfig)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-950/60 border border-indigo-500/30 text-indigo-200 text-[10px]">
+                                {formatDetectionSummaryText(acc.detectionSettings)}
+                              </span>
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/30 text-amber-200 text-[10px]">
+                                {formatRetrySkipSummaryText(acc.retrySkipSettings)}
+                              </span>
+                            </div>
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-sky-400">{unposted}</span> / {pList.length}

@@ -83,9 +83,32 @@ export interface AiPostHistoryItem {
   topic?: string;
   deleteAfter?: string;
   engineUsed?: string;
-  status: '指示待機' | '投稿完了' | '投稿完了(削除済)' | 'エラー';
+  status: '指示待機' | '投稿完了' | '投稿完了(削除済)' | 'スキップ' | 'エラー';
   postedAt?: string;
   errorMessage?: string;
+}
+
+export interface AiNgWordItem {
+  phrase: string;
+  enabled: boolean;
+  memo: string;
+}
+
+export interface DetectionSettingsConfig {
+  showBrowser: boolean;
+  concurrentGuard: boolean;
+  stealthConsistency: boolean;
+  startupWarmup: boolean;
+  idleWarmup: boolean;
+}
+
+export interface RetrySkipSettingsConfig {
+  sameAiRetry: boolean;
+  sameAiRetryCount: number;
+  skipWaitMinMinutes: number;
+  skipWaitMaxMinutes: number;
+  registerSkipDb: boolean;
+  aiNgCheck: boolean;
 }
 
 export type AutoDeleteTimeUnit = '分' | '秒' | '時間';
@@ -123,6 +146,10 @@ export interface AccountInfo {
   aiPostConfig?: AiPostConfig; // 固定ポストとは完全別枠のAIポスト設定
   aiPostHistory?: AiPostHistoryItem[]; // AIポスト指示・生成履歴
   autoDeleteConfig?: AccountAutoDeleteConfig; // アカウント別 自動削除設定 (固定 / AI)
+  detectionSettings?: DetectionSettingsConfig; // 検知・ログアウト対策設定 (ブラウザ環境＆ウォームアップ)
+  retrySkipSettings?: RetrySkipSettingsConfig; // スキップ・再試行設定 (AI生成・スキップ時動作)
+  aiNgWords?: AiNgWordItem[]; // AI出力NG語句
+  skippedHistoryCount?: number; // スキップ履歴DB件数 (UI表示・リセット管理)
 }
 
 export interface PostItem {

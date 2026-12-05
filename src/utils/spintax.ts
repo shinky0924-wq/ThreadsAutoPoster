@@ -160,7 +160,7 @@ export function formatDurationJp(seconds: number): string {
   return `${rem}秒`;
 }
 
-import type { AccountAutoDeleteConfig, AiEngineId, AiPostConfig, AiPromptSections, AutoDeleteRuleConfig, AutoDeleteTimeUnit } from '../types';
+import type { AccountAutoDeleteConfig, AiEngineId, AiNgWordItem, AiPostConfig, AiPromptSections, AutoDeleteRuleConfig, AutoDeleteTimeUnit, DetectionSettingsConfig, RetrySkipSettingsConfig } from '../types';
 
 export interface AiEngineMeta {
   id: AiEngineId;
@@ -879,4 +879,230 @@ export function formatAutoDeleteSummaryText(cfg?: Partial<AccountAutoDeleteConfi
   };
   return `${fmtOne('固定', full.fixed)} / ${fmtOne('AI', full.ai)}`;
 }
+
+export const DEFAULT_AI_NG_WORDS: AiNgWordItem[] = [
+  { phrase: 'この投稿者に向けて', enabled: true, memo: 'AI作成拒否の定型前置き' },
+  { phrase: '作成することはできません', enabled: true, memo: 'AI作成拒否文' },
+  { phrase: 'できかねます', enabled: true, memo: 'AI拒否表現' },
+  { phrase: '成人確認を徹底し', enabled: true, memo: 'AI倫理ガイドライン定型文' },
+  { phrase: '法令順守について事実だけを明示', enabled: true, memo: 'AI倫理ガイドライン定型文' },
+  { phrase: 'お応えできません', enabled: true, memo: 'AIリクエスト拒否' },
+  { phrase: '控えさせていただきます', enabled: true, memo: 'AI作成拒否表現' },
+  { phrase: 'ポリシーに反する', enabled: true, memo: 'AIポリシー違反警告' },
+  { phrase: 'ガイドラインに違反', enabled: true, memo: 'AIガイドライン警告' },
+  { phrase: 'I cannot create', enabled: true, memo: '英語AI作成拒否' },
+  { phrase: "I'm sorry, but", enabled: true, memo: '英語AI拒否前置き' },
+];
+
+export const DEFAULT_DETECTION_SETTINGS: DetectionSettingsConfig = {
+  showBrowser: true,
+  concurrentGuard: true,
+  stealthConsistency: true,
+  startupWarmup: true,
+  idleWarmup: true,
+};
+
+export const DETECTION_SETTING_DEFS: Array<{
+  key: keyof DetectionSettingsConfig;
+  excelLabel: string;
+  shortTitle: string;
+  description: string;
+  defaultVal: boolean;
+}> = [
+  {
+    key: 'showBrowser',
+    excelLabel: '画面表示(1=ON/0=OFF)',
+    shortTitle: 'ブラウザ画面表示',
+    description:
+      'ブラウザ画面を表示して操作する設定です。1=ON: 通常のChrome画面を表示（人間らしい操作に見え、Bot検知・再ログイン要求対策に推奨） / 0=OFF: 画面を出さず裏で動作（軽量ですが検知リスクが上がります）',
+    defaultVal: true,
+  },
+  {
+    key: 'concurrentGuard',
+    excelLabel: '同時稼働ガード(1=ON/0=OFF)',
+    shortTitle: '同時稼働ガード（多重起動防止）',
+    description:
+      '同じアカウントの二重起動・他PCとの同時稼働を防ぐ機能です。1=ON: 同一PCでの重複起動や共有フォルダ経由の別PC同時ログインを自動ブロックし、強制ログアウトやロックを防止 / 0=OFF: 競合チェックを行わず起動',
+    defaultVal: true,
+  },
+  {
+    key: 'stealthConsistency',
+    excelLabel: 'ステルス・環境整合(1=ON/0=OFF)',
+    shortTitle: 'ステルス・環境整合保護',
+    description:
+      'Threads側の自動化検知・環境不一致ログアウトを防ぐ保護機能です。1=ON: タイムゾーンを日本(Asia/Tokyo)に固定し、WebDriver痕跡隠し・WebRTCのIP漏れ防止・アカウントごとの自然な画面サイズ維持を実施 / 0=OFF: 標準ブラウザ設定',
+    defaultVal: true,
+  },
+  {
+    key: 'startupWarmup',
+    excelLabel: '起動時ウォームアップ(1=ON/0=OFF)',
+    shortTitle: '起動時ウォームアップ巡回',
+    description:
+      'アプリ（ブラウザ）起動・アカウント切替直後にホームタイムラインを人間のように閲覧・スクロールする慣らし運転機能です（通常約5〜8秒 / 別PC移行時は約10〜15秒）。1=ON: 起動直後に自動でタイムライン閲覧し、いきなり投稿するBot挙動による強制ログアウトを防止（推奨） / 0=OFF: 起動時の閲覧をスキップ',
+    defaultVal: true,
+  },
+  {
+    key: 'idleWarmup',
+    excelLabel: '待機中ウォームアップ(1=ON/0=OFF)',
+    shortTitle: '待機中ウォームアップ閲覧',
+    description:
+      '投稿間のランダム待機中（8秒以上の待機時）にホームタイムラインを自然に閲覧・スクロールする慣らし運転機能です。1=ON: 待機時間を増やさず本来の待機枠の中でタイムラインを閲覧し、人間らしい操作リズムを維持（推奨） / 0=OFF: 待機時間中の閲覧は実施せず待機のみ',
+    defaultVal: true,
+  },
+];
+
+export const DEFAULT_RETRY_SKIP_SETTINGS: RetrySkipSettingsConfig = {
+  sameAiRetry: true,
+  sameAiRetryCount: 3,
+  skipWaitMinMinutes: 0,
+  skipWaitMaxMinutes: 0,
+  registerSkipDb: false,
+  aiNgCheck: true,
+};
+
+export const RETRY_SKIP_SETTING_DEFS: Array<{
+  key: keyof RetrySkipSettingsConfig;
+  excelLabel: string;
+  shortTitle: string;
+  valueType: 'bool' | 'int' | 'float';
+  unitLabel?: string;
+  highlightPink?: boolean;
+  description: string;
+}> = [
+  {
+    key: 'sameAiRetry',
+    excelLabel: '生成不可時・同一AI再試行(1=ON/0=OFF)',
+    shortTitle: '生成不可時・同一AI再試行',
+    valueType: 'bool',
+    description:
+      'AIが生成拒否・空欄・エラーを返した際、スキップする前に同じAIへ再送信するか設定します。1=ON: 下の「同一AI再試行回数」まで再試行して不可ならスキップ（推奨） / 0=OFF: 再試行せず1回で即スキップ',
+  },
+  {
+    key: 'sameAiRetryCount',
+    excelLabel: '同一AI再試行回数(回)',
+    shortTitle: '同一AI再試行回数',
+    valueType: 'int',
+    unitLabel: '回',
+    description:
+      '上の「同一AI再試行」が1=ONの時、同じAIへ最大何回まで文章を投げて生成できなければスキップするか指定します（初期値: 3回 / 3回連続で生成不可の場合のみスキップ）',
+  },
+  {
+    key: 'skipWaitMinMinutes',
+    excelLabel: 'スキップ時待機時間最小(分)',
+    shortTitle: 'スキップ時待機時間（最小）',
+    valueType: 'float',
+    unitLabel: '分',
+    description:
+      'ターゲットをスキップした後に次の処理へ進むまでの最短待機時間（分単位）です。0=待機なしで即次へ（例: 1〜3分なら「1」を入力 / 小数0.5分=30秒も指定可）',
+  },
+  {
+    key: 'skipWaitMaxMinutes',
+    excelLabel: 'スキップ時待機時間最大(分)',
+    shortTitle: 'スキップ時待機時間（最大）',
+    valueType: 'float',
+    unitLabel: '分',
+    description:
+      'ターゲットをスキップした後に次の処理へ進むまでの最長待機時間（分単位）です。最小〜最大の間でランダム待機します（最小・最大とも0なら待機なしで即次へ）',
+  },
+  {
+    key: 'registerSkipDb',
+    excelLabel: 'スキップ時DB登録(1=ON/0=OFF)',
+    shortTitle: 'スキップ時DB登録（重複スキップ除外）',
+    valueType: 'bool',
+    description:
+      'ターゲット（プロンプト等）をスキップした際、重複防止DBへ履歴登録するか指定します。0=OFF: DB登録しない（初期値・次回以降も対象として再試行可） / 1=ON: スキップ対象もDB登録して以後の巡回から除外',
+  },
+  {
+    key: 'aiNgCheck',
+    excelLabel: 'AI出力NG語句チェック(1=ON/0=OFF)',
+    shortTitle: 'AI出力NG語句チェック',
+    valueType: 'bool',
+    highlightPink: true,
+    description:
+      'AIが生成した文章に「AI出力NG語句」シートで有効(1=ON)になっている語句が含まれていた場合、送信せずスキップします（同一AI再試行ON時は指定回数再試行後にスキップ）。',
+  },
+];
+
+export function parseOnOffBoolean(raw: unknown, defaultVal = true): boolean {
+  if (raw === undefined || raw === null || raw === '') return defaultVal;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw >= 1;
+  const compact = String(raw).normalize('NFKC').trim().toLowerCase().replace(/[\s　]+/g, '');
+  if (!compact) return defaultVal;
+  if (['0', 'off', 'オフ', 'false', 'no', '無効', '停止', 'しない', 'なし', '無し', '×', '✕', '-', 'ー'].includes(compact)) {
+    return false;
+  }
+  if (/^0(?:\.0+)?(?:\D|$)/.test(compact) || compact.startsWith('0=')) return false;
+  if (['1', 'on', 'オン', 'true', 'yes', '有効', 'はい', '実行', 'enable', 'enabled', '○', '◯', '◎', '✓', '✔', 'あり', '有り', 'する'].includes(compact)) {
+    return true;
+  }
+  if (/^1(?:\.0+)?(?:\D|$)/.test(compact) || compact.startsWith('1=')) return true;
+  const num = Number(compact);
+  if (!Number.isNaN(num)) return num >= 1;
+  return defaultVal;
+}
+
+export function formatOnOffLabel(val: boolean): string {
+  return val ? '1=ON' : '0=OFF';
+}
+
+export function normalizeDetectionSettings(raw?: Partial<DetectionSettingsConfig>): DetectionSettingsConfig {
+  return {
+    showBrowser: raw?.showBrowser !== undefined ? Boolean(raw.showBrowser) : DEFAULT_DETECTION_SETTINGS.showBrowser,
+    concurrentGuard: raw?.concurrentGuard !== undefined ? Boolean(raw.concurrentGuard) : DEFAULT_DETECTION_SETTINGS.concurrentGuard,
+    stealthConsistency: raw?.stealthConsistency !== undefined ? Boolean(raw.stealthConsistency) : DEFAULT_DETECTION_SETTINGS.stealthConsistency,
+    startupWarmup: raw?.startupWarmup !== undefined ? Boolean(raw.startupWarmup) : DEFAULT_DETECTION_SETTINGS.startupWarmup,
+    idleWarmup: raw?.idleWarmup !== undefined ? Boolean(raw.idleWarmup) : DEFAULT_DETECTION_SETTINGS.idleWarmup,
+  };
+}
+
+export function normalizeRetrySkipSettings(raw?: Partial<RetrySkipSettingsConfig>): RetrySkipSettingsConfig {
+  const retryRaw = Number(raw?.sameAiRetryCount ?? DEFAULT_RETRY_SKIP_SETTINGS.sameAiRetryCount);
+  const safeRetryCount = Number.isFinite(retryRaw) && retryRaw >= 1 ? Math.min(20, Math.floor(retryRaw)) : 3;
+  const minRaw = Number(raw?.skipWaitMinMinutes ?? DEFAULT_RETRY_SKIP_SETTINGS.skipWaitMinMinutes);
+  const maxRaw = Number(raw?.skipWaitMaxMinutes ?? DEFAULT_RETRY_SKIP_SETTINGS.skipWaitMaxMinutes);
+  const safeMin = Number.isFinite(minRaw) && minRaw >= 0 ? Math.round(minRaw * 100) / 100 : 0;
+  const safeMax = Number.isFinite(maxRaw) && maxRaw >= 0 ? Math.round(maxRaw * 100) / 100 : 0;
+  return {
+    sameAiRetry: raw?.sameAiRetry !== undefined ? Boolean(raw.sameAiRetry) : DEFAULT_RETRY_SKIP_SETTINGS.sameAiRetry,
+    sameAiRetryCount: safeRetryCount,
+    skipWaitMinMinutes: Math.min(safeMin, safeMax),
+    skipWaitMaxMinutes: Math.max(safeMin, safeMax),
+    registerSkipDb: raw?.registerSkipDb !== undefined ? Boolean(raw.registerSkipDb) : DEFAULT_RETRY_SKIP_SETTINGS.registerSkipDb,
+    aiNgCheck: raw?.aiNgCheck !== undefined ? Boolean(raw.aiNgCheck) : DEFAULT_RETRY_SKIP_SETTINGS.aiNgCheck,
+  };
+}
+
+export function normalizeAiNgWords(raw?: AiNgWordItem[]): AiNgWordItem[] {
+  const list = raw && raw.length > 0 ? raw : DEFAULT_AI_NG_WORDS;
+  const seen = new Set<string>();
+  const out: AiNgWordItem[] = [];
+  for (const item of list) {
+    const phrase = String(item?.phrase || '').trim();
+    if (!phrase || seen.has(phrase)) continue;
+    seen.add(phrase);
+    out.push({
+      phrase,
+      enabled: item?.enabled !== undefined ? Boolean(item.enabled) : true,
+      memo: String(item?.memo || '').trim(),
+    });
+  }
+  return out;
+}
+
+export function formatDetectionSummaryText(cfg?: Partial<DetectionSettingsConfig>): string {
+  const n = normalizeDetectionSettings(cfg);
+  const activeCount = [n.showBrowser, n.concurrentGuard, n.stealthConsistency, n.startupWarmup, n.idleWarmup].filter(Boolean).length;
+  return `検知対策 ${activeCount}/5 ON`;
+}
+
+export function formatRetrySkipSummaryText(cfg?: Partial<RetrySkipSettingsConfig>): string {
+  const n = normalizeRetrySkipSettings(cfg);
+  const retryTxt = n.sameAiRetry ? `再試行:${n.sameAiRetryCount}回` : '再試行:OFF';
+  const waitTxt = n.skipWaitMaxMinutes > 0 ? `待機:${n.skipWaitMinMinutes}〜${n.skipWaitMaxMinutes}分` : '待機:0分';
+  const dbTxt = n.registerSkipDb ? 'DB登録:ON' : 'DB登録:OFF';
+  const ngTxt = n.aiNgCheck ? 'NGチェック:ON' : 'NGチェック:OFF';
+  return `${retryTxt} / ${waitTxt} / ${dbTxt} / ${ngTxt}`;
+}
+
 
