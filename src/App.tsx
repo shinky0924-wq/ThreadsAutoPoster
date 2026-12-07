@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { AccountInfo, AccountDesignProfile, AccountAutoDeleteConfig, AiNgWordItem, DetectionSettingsConfig, RetrySkipSettingsConfig, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
+import { AccountInfo, AccountDesignProfile, AccountAutoDeleteConfig, DetectionSettingsConfig, RetrySkipSettingsConfig, AiNgWordItem, PostItem, DailyGreetingSlot, SystemSettings, LogMessage, AiPostConfig, AiPostHistoryItem } from './types';
 import { initialAccounts, initialPosts, initialDailySlots, initialSettings } from './data/initialData';
 import { Header } from './components/Header';
 import { AccountSelector } from './components/AccountSelector';
@@ -15,13 +15,11 @@ import { ConsoleLogs } from './components/ConsoleLogs';
 import { SessionModal } from './components/SessionModal';
 import { exportAccountWorkbook, exportAccountsConfigWorkbook, parseExcelFile } from './utils/excelUtils';
 import { parseSpintax, resolveImagePath, extractUserIdFromToken, parseDeleteDelaySpec, formatDurationJp, parseTopicCandidates, formatAutoDeleteRuleSpec, formatAutoDeleteSummaryText, formatDetectionSummaryText, formatRetrySkipSummaryText } from './utils/spintax';
-import { DownloadCenter } from './components/DownloadCenter';
 import { GeneratorStudio } from './components/GeneratorStudio';
 import { AiPostStudio } from './components/AiPostStudio';
 import { DetectionSettingsPage } from './components/DetectionSettingsPage';
 import { RetrySkipSettingsPage } from './components/RetrySkipSettingsPage';
 import { AiNgWordsPage } from './components/AiNgWordsPage';
-import { RAW_THREADS_GUI_APP_PY, RAW_PROFILE_LAUNCHER_PY, RAW_PROFILE_EDITOR_PY } from './data/rawScript';
 import { 
   FileSpreadsheet, 
   Smartphone, 
@@ -39,13 +37,34 @@ import {
   ShieldBan
 } from 'lucide-react';
 
+const DownloadCenter = React.lazy(() =>
+  import('./components/DownloadCenter').then((m) => ({ default: m.DownloadCenter }))
+);
+
+function safeGetStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors in restricted iframes or quota limits
+  }
+}
+
 export default function App() {
   // Master state
   const [accounts, setAccounts] = useState<AccountInfo[]>(() => {
-    const saved = localStorage.getItem('threads_accounts');
+    const saved = safeGetStorage('threads_accounts');
     if (!saved) return initialAccounts;
     try {
       const parsed: AccountInfo[] = JSON.parse(saved);
+      if (!Array.isArray(parsed) || parsed.length === 0) return initialAccounts;
       return parsed.map((acc) => {
         if (acc.design) return acc;
         const presetMatch = initialAccounts.find((init) => init.id === acc.id);
@@ -62,8 +81,15 @@ export default function App() {
 
   // Posts partitioned per account id
   const [accountPosts, setAccountPosts] = useState<Record<string, PostItem[]>>(() => {
-    const saved = localStorage.getItem('threads_account_posts');
-    if (saved) return JSON.parse(saved);
+    const saved = safeGetStorage('threads_account_posts');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {
+        // Fallback to initial posts
+      }
+    }
     const initialMap: Record<string, PostItem[]> = {};
     initialAccounts.forEach((acc) => {
       initialMap[acc.id] = JSON.parse(JSON.stringify(initialPosts));
@@ -72,13 +98,29 @@ export default function App() {
   });
 
   const [dailySlots, setDailySlots] = useState<DailyGreetingSlot[]>(() => {
-    const saved = localStorage.getItem('threads_daily_slots');
-    return saved ? JSON.parse(saved) : initialDailySlots;
+    const saved = safeGetStorage('threads_daily_slots');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Fallback
+      }
+    }
+    return initialDailySlots;
   });
 
   const [settings, setSettings] = useState<SystemSettings>(() => {
-    const saved = localStorage.getItem('threads_settings');
-    return saved ? JSON.parse(saved) : initialSettings;
+    const saved = safeGetStorage('threads_settings');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return { ...initialSettings, ...parsed };
+      } catch {
+        // Fallback
+      }
+    }
+    return initialSettings;
   });
 
   const [logs, setLogs] = useState<LogMessage[]>([
@@ -116,19 +158,19 @@ export default function App() {
 
   // Sync to localStorage
   useEffect(() => {
-    localStorage.setItem('threads_accounts', JSON.stringify(accounts));
+    safeSetStorage('threads_accounts', JSON.stringify(accounts));
   }, [accounts]);
 
   useEffect(() => {
-    localStorage.setItem('threads_account_posts', JSON.stringify(accountPosts));
+    safeSetStorage('threads_account_posts', JSON.stringify(accountPosts));
   }, [accountPosts]);
 
   useEffect(() => {
-    localStorage.setItem('threads_daily_slots', JSON.stringify(dailySlots));
+    safeSetStorage('threads_daily_slots', JSON.stringify(dailySlots));
   }, [dailySlots]);
 
   useEffect(() => {
-    localStorage.setItem('threads_settings', JSON.stringify(settings));
+    safeSetStorage('threads_settings', JSON.stringify(settings));
   }, [settings]);
 
   // Current selected account & posts
@@ -674,8 +716,9 @@ export default function App() {
   };
 
   // Direct client-side download of pure Python script (zero HTML proxy interference)
-  const handleDirectDownloadPyScript = () => {
+  const handleDirectDownloadPyScript = async () => {
     try {
+      const { RAW_THREADS_GUI_APP_PY } = await import('./data/rawScript');
       const blob = new Blob([RAW_THREADS_GUI_APP_PY], { type: 'text/x-python;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -692,8 +735,9 @@ export default function App() {
   };
 
   // Direct client-side download of profile_launcher.py
-  const handleDirectDownloadProfileLauncher = () => {
+  const handleDirectDownloadProfileLauncher = async () => {
     try {
+      const { RAW_PROFILE_LAUNCHER_PY } = await import('./data/rawScript');
       const blob = new Blob([RAW_PROFILE_LAUNCHER_PY], { type: 'text/x-python;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -710,8 +754,9 @@ export default function App() {
   };
 
   // Direct client-side download of profile_editor.py
-  const handleDirectDownloadProfileEditor = () => {
+  const handleDirectDownloadProfileEditor = async () => {
     try {
+      const { RAW_PROFILE_EDITOR_PY } = await import('./data/rawScript');
       const blob = new Blob([RAW_PROFILE_EDITOR_PY], { type: 'text/x-python;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1375,7 +1420,15 @@ export default function App() {
           )}
 
           {activeTab === 'downloads' && (
-            <DownloadCenter accounts={accounts} />
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-sm text-zinc-400">
+                  ダウンロードセンターを読み込み中...
+                </div>
+              }
+            >
+              <DownloadCenter accounts={accounts} />
+            </React.Suspense>
           )}
         </div>
       </main>

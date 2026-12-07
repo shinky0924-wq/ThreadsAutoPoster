@@ -1,0 +1,807 @@
+# -*- coding: utf-8 -*-
+"""
+Threads APIAI 専用アプリ (超軽量・ブラウザ不要・Windows独立版)
+================================================================================
+- Muse・Chrome・Playwright・PySide6 一切不要
+- 標準ライブラリ(Tkinter + urllib) + openpyxl のみで動作
+- 複数アカウントの Threads 公式API 自動投稿・自動削除・トークン60日更新を1画面で管理
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from typing import Dict, List, Optional, Tuple
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from apiai_core.excel_store import (
+    HAS_OPENPYXL,
+    ApiAiAccountConfig,
+    create_standalone_account_excel,
+    format_auto_delete_badge,
+    load_apiai_config,
+    load_auto_delete_config,
+    mark_apiai_history_deleted,
+    migrate_standalone_excel_if_needed,
+    parse_non_negative_int,
+    save_apiai_fields,
+    scan_account_excels,
+)
+from apiai_core.scheduler_engine import ApiAiSchedulerEngine
+from apiai_core.threads_api import ThreadsApiClient
+
+SETTINGS_FILE = os.path.join(BASE_DIR, "apiai_app_settings.json")
+DEFAULT_ACCOUNTS_DIR = os.path.join(BASE_DIR, "accounts")
+
+
+class ThreadsApiAiApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("Threads APIAI 専用マネージャー（超軽量・ブラウザ不要版）")
+        self.root.geometry("1120x740")
+        self.root.minsize(960, 640)
+
+        self.accounts_dir = self._load_saved_dir()
+        os.makedirs(self.accounts_dir, exist_ok=True)
+
+        self.account_items: List[Tuple[str, str]] = []
+        self.account_configs: Dict[str, ApiAiAccountConfig] = {}
+        self.selected_account_id: Optional[str] = None
+
+        self.scheduler = ApiAiSchedulerEngine(
+            log_dir=os.path.join(BASE_DIR, "logs"),
+            on_log=self._enqueue_log,
+            on_state_change=self._enqueue_refresh_table,
+        )
+
+        self._setup_style()
+        self._build_ui()
+        self.reload_accounts()
+
+        if not HAS_OPENPYXL:
+            messagebox.showwarning(
+                "初期セットアップが必要です",
+                "openpyxl が見つかりません。\n先にフォルダ内の「0_セットアップ.bat」を実行してください。",
+            )
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.report_callback_exception = self._on_tk_exception
+
+    def _on_tk_exception(self, exc_type, exc_value, exc_tb) -> None:
+        import traceback
+
+        err_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        err_log = os.path.join(BASE_DIR, "launch_error.log")
+        try:
+            with open(err_log, "a", encoding="utf-8") as f:
+                f.write(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] UI callback error:\n{err_text}\n")
+        except Exception:
+            pass
+        self.scheduler.log(f"エラー: {exc_value}")
+        try:
+            messagebox.showerror("操作エラー", f"処理中にエラーが発生しました:\n\n{exc_value}")
+        except Exception:
+            pass
+
+    def _load_saved_dir(self) -> str:
+        try:
+            if os.path.isfile(SETTINGS_FILE):
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                saved = str(data.get("accounts_dir") or "").strip()
+                if saved and os.path.isdir(saved):
+                    return saved
+        except Exception:
+            pass
+        return DEFAULT_ACCOUNTS_DIR
+
+    def _save_dir(self, folder: str) -> None:
+        try:
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump({"accounts_dir": folder}, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _setup_style(self) -> None:
+        self.root.configure(bg="#0f172a")
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure(".", font=("Meiryo UI", 9))
+        style.configure("TFrame", background="#0f172a")
+        style.configure("Card.TFrame", background="#1e293b")
+        style.configure("TLabel", background="#0f172a", foreground="#e2e8f0")
+        style.configure("Card.TLabel", background="#1e293b", foreground="#e2e8f0")
+        style.configure("Muted.TLabel", background="#1e293b", foreground="#94a3b8", font=("Meiryo UI", 8))
+        style.configure("Header.TLabel", background="#0f172a", foreground="#f8fafc", font=("Meiryo UI", 12, "bold"))
+        style.configure("TButton", padding=(10, 5), background="#334155", foreground="#f8fafc", borderwidth=0)
+        style.map("TButton", background=[("active", "#475569"), ("disabled", "#1e293b")], foreground=[("disabled", "#64748b")])
+        style.configure("Primary.TButton", padding=(12, 6), background="#0d9488", foreground="#ffffff", font=("Meiryo UI", 9, "bold"))
+        style.map("Primary.TButton", background=[("active", "#14b8a6")])
+        style.configure("Danger.TButton", padding=(12, 6), background="#dc2626", foreground="#ffffff", font=("Meiryo UI", 9, "bold"))
+        style.map("Danger.TButton", background=[("active", "#ef4444")])
+        style.configure("Accent.TButton", padding=(10, 5), background="#4f46e5", foreground="#ffffff", font=("Meiryo UI", 9, "bold"))
+        style.map("Accent.TButton", background=[("active", "#6366f1")])
+
+        style.configure(
+            "Treeview",
+            background="#1e293b",
+            foreground="#f1f5f9",
+            fieldbackground="#1e293b",
+            rowheight=26,
+            borderwidth=0,
+        )
+        style.configure("Treeview.Heading", background="#334155", foreground="#f8fafc", font=("Meiryo UI", 9, "bold"))
+        style.map("Treeview", background=[("selected", "#0f766e")], foreground=[("selected", "#ffffff")])
+
+        style.configure("TNotebook", background="#0f172a", borderwidth=0)
+        style.configure("TNotebook.Tab", background="#1e293b", foreground="#cbd5e1", padding=(14, 6), font=("Meiryo UI", 9, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", "#0f766e")], foreground=[("selected", "#ffffff")])
+
+    def _build_ui(self) -> None:
+        # Top Header Bar
+        top = ttk.Frame(self.root, padding=(12, 10, 12, 6))
+        top.pack(fill=tk.X)
+
+        left_hdr = ttk.Frame(top)
+        left_hdr.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(left_hdr, text="Threads APIAI 専用マネージャー", style="Header.TLabel").pack(anchor=tk.W)
+        self.folder_var = tk.StringVar(value=f"Excelフォルダ: {self.accounts_dir}")
+        ttk.Label(left_hdr, textvariable=self.folder_var, foreground="#94a3b8", font=("Meiryo UI", 8)).pack(anchor=tk.W, pady=(2, 0))
+
+        right_hdr = ttk.Frame(top)
+        right_hdr.pack(side=tk.RIGHT)
+        self.status_badge = tk.Label(
+            right_hdr,
+            text=" 停止中 ",
+            bg="#334155",
+            fg="#e2e8f0",
+            font=("Meiryo UI", 9, "bold"),
+            padx=10,
+            pady=4,
+        )
+        self.status_badge.pack(side=tk.RIGHT, padx=(8, 0))
+
+        # Action Toolbar
+        bar = ttk.Frame(self.root, padding=(12, 4, 12, 8))
+        bar.pack(fill=tk.X)
+
+        self.btn_start = ttk.Button(bar, text="▶ すべて自動監視開始", style="Primary.TButton", command=self._on_start)
+        self.btn_start.pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_stop = ttk.Button(bar, text="⏹ 停止", style="Danger.TButton", command=self._on_stop, state=tk.DISABLED)
+        self.btn_stop.pack(side=tk.LEFT, padx=(0, 12))
+
+        ttk.Button(bar, text="⚡ 今すぐ1件テスト投稿", style="Accent.TButton", command=self._on_test_post).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="🔍 トークン接続確認", command=self._on_check_token).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="+ 新規アカウント作成", command=self._on_new_account).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="📂 Excelフォルダ変更", command=self._on_change_folder).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="📄 選択Excelを開く", command=self._on_open_excel).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="🔄 再読み込み", command=self.reload_accounts).pack(side=tk.RIGHT)
+
+        # PanedWindow: Top Account Table + Bottom Detail Notebook
+        paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
+        paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 12))
+
+        # Upper: Account List Table
+        tbl_frame = ttk.Frame(paned)
+        cols = ("account", "enabled", "status", "daily", "token", "engine", "schedule", "next_run", "autodel", "result")
+        self.tree = ttk.Treeview(tbl_frame, columns=cols, show="headings", selectmode="browse", height=9)
+        headers = [
+            ("account", "アカウントID", 125),
+            ("enabled", "有効/無効", 68),
+            ("status", "動作状態", 104),
+            ("daily", "本日投稿", 74),
+            ("token", "APIトークン", 78),
+            ("engine", "AIエンジン", 125),
+            ("schedule", "時間帯 / 間隔", 140),
+            ("next_run", "次回投稿予定", 96),
+            ("autodel", "自動削除", 108),
+            ("result", "最終結果", 200),
+        ]
+        for cid, title, width in headers:
+            self.tree.heading(cid, text=title)
+            self.tree.column(cid, width=width, anchor=tk.CENTER if cid in ("enabled", "status", "daily", "token", "next_run", "autodel") else tk.W)
+
+        yscroll = ttk.Scrollbar(tbl_frame, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=yscroll.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select_account)
+        paned.add(tbl_frame, weight=2)
+
+        # Lower: Notebook Tabs
+        nb = ttk.Notebook(paned)
+        paned.add(nb, weight=3)
+
+        # --- Tab 1: Quick Settings Editor ---
+        tab_cfg = ttk.Frame(nb, style="Card.TFrame", padding=12)
+        nb.add(tab_cfg, text="  API・設定クイック編集  ")
+        self._build_settings_tab(tab_cfg)
+
+        # --- Tab 2: History & Official API Delete ---
+        tab_hist = ttk.Frame(nb, style="Card.TFrame", padding=10)
+        nb.add(tab_hist, text="  投稿履歴 & 公式API削除  ")
+        self._build_history_tab(tab_hist)
+
+        # --- Tab 3: Live Logs ---
+        tab_log = ttk.Frame(nb, style="Card.TFrame", padding=10)
+        nb.add(tab_log, text="  実行ログ  ")
+        self._build_log_tab(tab_log)
+
+    def _build_settings_tab(self, parent: ttk.Frame) -> None:
+        self.vars: Dict[str, tk.Variable] = {
+            "enabled": tk.BooleanVar(value=False),
+            "access_token": tk.StringVar(),
+            "user_id": tk.StringVar(),
+            "app_secret": tk.StringVar(),
+            "reply_control": tk.StringVar(value="everyone"),
+            "ai_engine": tk.StringVar(value="duckai, gemini, pollinations"),
+            "ai_model": tk.StringVar(),
+            "ai_fallback": tk.StringVar(),
+            "use_ai_window": tk.BooleanVar(value=False),
+            "ai_api_key_or_url": tk.StringVar(),
+            "ai_retry_count": tk.StringVar(value="2"),
+            "schedule_time": tk.StringVar(value="0:00-0:00"),
+            "weekdays": tk.StringVar(value="毎日"),
+            "interval_text": tk.StringVar(value="120〜360分"),
+            "topic": tk.StringVar(),
+            "daily_post_limit": tk.StringVar(value="0"),
+            "token_refresh_days": tk.StringVar(value="30"),
+        }
+        self.detail_status_var = tk.StringVar(value="")
+
+        grid = ttk.Frame(parent, style="Card.TFrame")
+        grid.pack(fill=tk.BOTH, expand=True)
+        grid.columnconfigure(1, weight=2)
+        grid.columnconfigure(3, weight=2)
+
+        def add_row(r: int, l1: str, k1: str, l2: str = "", k2: str = "", show1: str = "", show2: str = ""):
+            ttk.Label(grid, text=l1, style="Card.TLabel").grid(row=r, column=0, sticky=tk.W, padx=(0, 6), pady=3)
+            e1 = tk.Entry(grid, textvariable=self.vars[k1], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT, show=show1)
+            e1.grid(row=r, column=1, sticky=tk.EW, padx=(0, 16), pady=3, ipady=3)
+            if l2 and k2:
+                ttk.Label(grid, text=l2, style="Card.TLabel").grid(row=r, column=2, sticky=tk.W, padx=(0, 6), pady=3)
+                e2 = tk.Entry(grid, textvariable=self.vars[k2], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT, show=show2)
+                e2.grid(row=r, column=3, sticky=tk.EW, pady=3, ipady=3)
+
+        add_row(0, "Threadsアクセストークン (A8)", "access_token", "ThreadsユーザーID (空欄=自動)", "user_id")
+        add_row(1, "Threads App Secret (任意・変換用)", "app_secret", "返信制御 (everyone等)", "reply_control", show1="*")
+        add_row(2, "AIエンジン (duckai, gemini等)", "ai_engine", "AI APIキー / URL (E4)", "ai_api_key_or_url")
+        add_row(3, "AIモデル名 (カンマ複数指定可)", "ai_model", "フォールバック候補 (空欄=自動)", "ai_fallback")
+        add_row(4, "実行時間帯 (例: 0:00-0:00)", "schedule_time", "ポスト間隔 (例: 120〜360分)", "interval_text")
+        add_row(5, "曜日 (例: 毎日 / 月,水,金)", "weekdays", "トピックタグ (任意)", "topic")
+        add_row(6, "1日の最大投稿数 (0=無制限)", "daily_post_limit", "長期トークン自動延長(日 / 0=OFF)", "token_refresh_days")
+
+        # Row 7: AI失敗時リトライ回数 (F4) & AI専用ウィンドウ起動 ON/OFF (D4)
+        ttk.Label(grid, text="AI失敗時リトライ回数 (F4 / 超過で次モデルへ)", style="Card.TLabel").grid(row=7, column=0, sticky=tk.W, padx=(0, 6), pady=3)
+        e_retry = tk.Entry(grid, textvariable=self.vars["ai_retry_count"], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT)
+        e_retry.grid(row=7, column=1, sticky=tk.EW, padx=(0, 16), pady=3, ipady=3)
+
+        chk_win = tk.Checkbutton(
+            grid,
+            text="AI専用ウィンドウを表示する (D4: ON=画面表示 / OFF=ウィンドウ非表示・裏側実行)",
+            variable=self.vars["use_ai_window"],
+            bg="#1e293b",
+            fg="#fbbf24",
+            selectcolor="#0f172a",
+            activebackground="#1e293b",
+            activeforeground="#fbbf24",
+            font=("Meiryo UI", 9, "bold"),
+        )
+        chk_win.grid(row=7, column=2, columnspan=2, sticky=tk.W, pady=3)
+
+        bottom_row = ttk.Frame(parent, style="Card.TFrame")
+        bottom_row.pack(fill=tk.X, pady=(8, 0))
+
+        chk = tk.Checkbutton(
+            bottom_row,
+            text="このアカウントの APIAI 自動投稿を有効にする",
+            variable=self.vars["enabled"],
+            bg="#1e293b",
+            fg="#34d399",
+            selectcolor="#0f172a",
+            activebackground="#1e293b",
+            activeforeground="#34d399",
+            font=("Meiryo UI", 9, "bold"),
+        )
+        chk.pack(side=tk.LEFT)
+
+        ttk.Button(bottom_row, text="💾 この設定をExcelへ保存", style="Primary.TButton", command=self._on_save_settings).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(bottom_row, text="♻ 長期トークン期限延長 (60日更新)", command=self._on_refresh_token).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(bottom_row, text="🔄 短期→長期トークン変換", command=self._on_exchange_token).pack(side=tk.RIGHT, padx=(6, 0))
+
+        ttk.Label(
+            parent,
+            textvariable=self.detail_status_var,
+            foreground="#38bdf8",
+            background="#1e293b",
+            font=("Meiryo UI", 8, "bold"),
+        ).pack(anchor=tk.W, pady=(6, 0))
+
+        ttk.Label(
+            parent,
+            text="※Excelは「アカウント設定 / AIプロンプト / 出力NGワード / 自動削除設定 / ログ」の5シート順で構成されます。「選択Excelを開く」から各シートを確認・編集できます。",
+            style="Muted.TLabel",
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+    def _build_history_tab(self, parent: ttk.Frame) -> None:
+        h_bar = ttk.Frame(parent, style="Card.TFrame")
+        h_bar.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(h_bar, text="🗑 選択投稿を公式APIで削除", style="Danger.TButton", command=self._on_delete_selected_post).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(h_bar, text="🧹 自動削除条件をチェックして今すぐ削除", command=self._on_run_autodelete_now).pack(side=tk.LEFT)
+
+        cols = ("theme", "text", "media_id", "status", "posted_at", "sched_del", "done_del")
+        self.hist_tree = ttk.Treeview(parent, columns=cols, show="headings", selectmode="browse", height=8)
+        for cid, title, w in [
+            ("theme", "選択テーマ", 145),
+            ("text", "生成されたポスト文章", 280),
+            ("media_id", "Threads投稿ID", 130),
+            ("status", "状態", 66),
+            ("posted_at", "投稿完了日時", 118),
+            ("sched_del", "削除予定時刻", 118),
+            ("done_del", "削除完了時刻", 118),
+        ]:
+            self.hist_tree.heading(cid, text=title)
+            self.hist_tree.column(cid, width=w, anchor=tk.CENTER if cid in ("status", "posted_at", "sched_del", "done_del") else tk.W)
+
+        hs = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=self.hist_tree.yview)
+        self.hist_tree.configure(yscrollcommand=hs.set)
+        self.hist_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        hs.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def _build_log_tab(self, parent: ttk.Frame) -> None:
+        l_bar = ttk.Frame(parent, style="Card.TFrame")
+        l_bar.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(l_bar, text="実行ログ（logs/ フォルダにも自動保存）", style="Muted.TLabel").pack(side=tk.LEFT)
+        ttk.Button(l_bar, text="ログクリア", command=self._clear_logs).pack(side=tk.RIGHT)
+
+        self.log_text = tk.Text(
+            parent,
+            bg="#020617",
+            fg="#cbd5e1",
+            font=("Consolas", 9),
+            relief=tk.FLAT,
+            state=tk.DISABLED,
+            wrap=tk.WORD,
+        )
+        ls = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=ls.set)
+        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ls.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def _enqueue_log(self, line: str) -> None:
+        try:
+            self.root.after(0, lambda: self._append_log_ui(line))
+        except Exception:
+            pass
+
+    def _append_log_ui(self, line: str) -> None:
+        self.log_text.configure(state=tk.NORMAL)
+        self.log_text.insert(tk.END, line + "\n")
+        self.log_text.see(tk.END)
+        self.log_text.configure(state=tk.DISABLED)
+
+    def _clear_logs(self) -> None:
+        self.log_text.configure(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        self.log_text.configure(state=tk.DISABLED)
+
+    def _enqueue_refresh_table(self) -> None:
+        try:
+            self.root.after(0, self._refresh_table_rows)
+        except Exception:
+            pass
+
+    def reload_accounts(self) -> None:
+        self.folder_var.set(f"Excelフォルダ: {self.accounts_dir}")
+        self.account_items = scan_account_excels(self.accounts_dir)
+        self.account_configs.clear()
+        for acc_id, path in self.account_items:
+            try:
+                migrated, mig_msg = migrate_standalone_excel_if_needed(path)
+                if migrated and mig_msg:
+                    self.scheduler.log(f"[{acc_id}] {mig_msg}")
+                self.account_configs[acc_id] = load_apiai_config(path, acc_id)
+            except Exception as e:
+                self.scheduler.log(f"[{acc_id}] Excel読込エラー: {e}")
+
+        self.scheduler.set_accounts(self.account_items)
+        self._refresh_table_rows()
+
+        if self.selected_account_id and self.selected_account_id in self.account_configs:
+            self._populate_detail_for(self.selected_account_id)
+        elif self.account_items:
+            first_id = self.account_items[0][0]
+            self.selected_account_id = first_id
+            if self.tree.exists(first_id):
+                self.tree.selection_set(first_id)
+            self._populate_detail_for(first_id)
+
+    def _refresh_table_rows(self) -> None:
+        prev_sel = self.selected_account_id
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+
+        for acc_id, path in self.account_items:
+            cfg = self.account_configs.get(acc_id)
+            if cfg is None:
+                continue
+            st = self.scheduler.get_state(acc_id)
+            del_cfg = load_auto_delete_config(path)
+            today_cnt = self.scheduler.get_today_post_count(acc_id, cfg)
+            daily_str = f"{today_cnt}/{cfg.daily_post_limit}件" if cfg.daily_post_limit > 0 else f"{today_cnt}件"
+            next_str = st.next_run_at.strftime("%H:%M:%S") if st.next_run_at else "-"
+            vals = (
+                acc_id,
+                "有効" if cfg.enabled else "無効",
+                st.status,
+                daily_str,
+                "設定済" if cfg.access_token else "未設定",
+                cfg.ai_engine[:24],
+                f"{cfg.schedule_time} / {cfg.interval_text}",
+                next_str,
+                format_auto_delete_badge(del_cfg),
+                st.last_result,
+            )
+            self.tree.insert("", tk.END, iid=acc_id, values=vals)
+
+        if prev_sel and self.tree.exists(prev_sel):
+            self.tree.selection_set(prev_sel)
+            self._update_detail_status_line(prev_sel)
+
+        if self.scheduler.is_running:
+            self.status_badge.configure(text=" 自動監視中 ", bg="#0d9488", fg="#ffffff")
+            self.btn_start.configure(state=tk.DISABLED)
+            self.btn_stop.configure(state=tk.NORMAL)
+        else:
+            self.status_badge.configure(text=" 停止中 ", bg="#334155", fg="#e2e8f0")
+            self.btn_start.configure(state=tk.NORMAL)
+            self.btn_stop.configure(state=tk.DISABLED)
+
+    def _update_detail_status_line(self, acc_id: str) -> None:
+        cfg = self.account_configs.get(acc_id)
+        if not cfg:
+            self.detail_status_var.set("")
+            return
+        today_cnt = self.scheduler.get_today_post_count(acc_id, cfg)
+        cap_s = f"{today_cnt}/{cfg.daily_post_limit}件" if cfg.daily_post_limit > 0 else f"{today_cnt}件（上限なし）"
+        tok_s = self.scheduler.get_token_refresh_summary(acc_id, cfg)
+        win_s = "ON" if cfg.use_ai_window else "OFF"
+        self.detail_status_var.set(f"本日の投稿数: {cap_s}   ｜   AIウィンドウ: {win_s}   ｜   失敗時リトライ: {cfg.ai_retry_count}回   ｜   {tok_s}")
+
+    def _on_select_account(self, _event=None) -> None:
+        sel = self.tree.selection()
+        if not sel:
+            return
+        acc_id = sel[0]
+        self.selected_account_id = acc_id
+        self._populate_detail_for(acc_id)
+
+    def _populate_detail_for(self, acc_id: str) -> None:
+        cfg = self.account_configs.get(acc_id)
+        if not cfg:
+            return
+        self.vars["enabled"].set(cfg.enabled)
+        self.vars["access_token"].set(cfg.access_token)
+        self.vars["user_id"].set(cfg.user_id)
+        self.vars["app_secret"].set(cfg.app_secret)
+        self.vars["reply_control"].set(cfg.reply_control or "everyone")
+        self.vars["ai_engine"].set(cfg.ai_engine)
+        self.vars["ai_model"].set(cfg.ai_model)
+        self.vars["ai_fallback"].set(cfg.ai_fallback)
+        self.vars["use_ai_window"].set(cfg.use_ai_window)
+        self.vars["ai_api_key_or_url"].set(cfg.ai_api_key_or_url)
+        self.vars["ai_retry_count"].set(str(cfg.ai_retry_count))
+        self.vars["schedule_time"].set(cfg.schedule_time)
+        self.vars["weekdays"].set(cfg.weekdays)
+        self.vars["interval_text"].set(cfg.interval_text)
+        self.vars["topic"].set(cfg.topic)
+        self.vars["daily_post_limit"].set(str(cfg.daily_post_limit))
+        self.vars["token_refresh_days"].set(str(cfg.token_refresh_days))
+        self._update_detail_status_line(acc_id)
+
+        for item in self.hist_tree.get_children():
+            self.hist_tree.delete(item)
+        for idx, h in enumerate(reversed(cfg.history_rows)):
+            self.hist_tree.insert(
+                "",
+                tk.END,
+                iid=f"h_{idx}_{h.get('media_id', '')}",
+                values=(
+                    h.get("selected_theme", ""),
+                    h.get("text", "").replace("\n", " "),
+                    h.get("media_id", ""),
+                    h.get("status", ""),
+                    h.get("posted_at", ""),
+                    h.get("scheduled_delete_at", ""),
+                    h.get("deleted_at", ""),
+                ),
+            )
+
+    def _get_selected_pair(self) -> Optional[Tuple[str, str]]:
+        if not self.selected_account_id:
+            messagebox.showinfo("未選択", "一覧からアカウントを選択してください。")
+            return None
+        for acc_id, path in self.account_items:
+            if acc_id == self.selected_account_id:
+                return acc_id, path
+        return None
+
+    def _on_start(self) -> None:
+        self.reload_accounts()
+        self.scheduler.start()
+
+    def _on_stop(self) -> None:
+        self.scheduler.stop()
+
+    def _on_change_folder(self) -> None:
+        folder = filedialog.askdirectory(title="アカウントExcelが入ったフォルダを選択", initialdir=self.accounts_dir)
+        if folder:
+            self.accounts_dir = folder
+            self._save_dir(folder)
+            self.reload_accounts()
+            self.scheduler.log(f"参照フォルダを変更しました: {folder}")
+
+    def _on_new_account(self) -> None:
+        name = simpledialog.askstring(
+            "新規アカウント作成",
+            "作成するアカウントID（Excelファイル名）を入力してください:\n例: my_threads_acc1",
+            parent=self.root,
+        )
+        if not name:
+            return
+        raw_name = name.strip()
+        if raw_name.lower().endswith(".xlsx"):
+            raw_name = raw_name[:-5].strip()
+        safe_name = "".join(ch for ch in raw_name if ch not in r'\/:*?"<>|').strip()
+        if not safe_name:
+            messagebox.showwarning("入力エラー", "有効なアカウント名を入力してください。")
+            return
+        os.makedirs(self.accounts_dir, exist_ok=True)
+        path = os.path.join(self.accounts_dir, f"{safe_name}.xlsx")
+        ok, msg = create_standalone_account_excel(path)
+        if ok:
+            self.selected_account_id = safe_name
+            self.reload_accounts()
+            self.scheduler.log(f"新規アカウントExcelを作成しました: {path}")
+            messagebox.showinfo("作成完了", f"{msg}\n\n「API・設定クイック編集」タブにトークンとAIキーを入れて保存してください。")
+        else:
+            self.scheduler.log(f"新規アカウント作成失敗: {msg}")
+            messagebox.showerror("作成失敗", msg)
+
+    def _on_open_excel(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        _, path = pair
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            messagebox.showerror("開けません", f"Excelを開けませんでした: {e}")
+
+    def _on_save_settings(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        updates = {
+            "enabled": bool(self.vars["enabled"].get()),
+            "access_token": str(self.vars["access_token"].get()).strip(),
+            "user_id": str(self.vars["user_id"].get()).strip(),
+            "app_secret": str(self.vars["app_secret"].get()).strip(),
+            "reply_control": str(self.vars["reply_control"].get()).strip() or "everyone",
+            "ai_engine": str(self.vars["ai_engine"].get()).strip() or "duckai, gemini, pollinations",
+            "ai_model": str(self.vars["ai_model"].get()).strip(),
+            "ai_fallback": str(self.vars["ai_fallback"].get()).strip(),
+            "use_ai_window": bool(self.vars["use_ai_window"].get()),
+            "ai_api_key_or_url": str(self.vars["ai_api_key_or_url"].get()).strip(),
+            "ai_retry_count": parse_non_negative_int(self.vars["ai_retry_count"].get(), default=2),
+            "schedule_time": str(self.vars["schedule_time"].get()).strip() or "0:00-0:00",
+            "weekdays": str(self.vars["weekdays"].get()).strip() or "毎日",
+            "interval_text": str(self.vars["interval_text"].get()).strip() or "120〜360分",
+            "topic": str(self.vars["topic"].get()).strip(),
+            "daily_post_limit": parse_non_negative_int(self.vars["daily_post_limit"].get(), default=0),
+            "token_refresh_days": parse_non_negative_int(self.vars["token_refresh_days"].get(), default=30),
+        }
+        ok, msg = save_apiai_fields(path, updates)
+        if ok:
+            self.reload_accounts()
+            self.scheduler.log(f"[{acc_id}] 設定をExcelへ保存しました")
+            messagebox.showinfo("保存完了", f"{acc_id} の設定をExcelへ保存しました。")
+        else:
+            messagebox.showerror("保存失敗", msg)
+
+    def _on_check_token(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        tok = str(self.vars["access_token"].get()).strip()
+        if not tok:
+            messagebox.showwarning("未入力", "Threadsアクセストークンを入力してください。")
+            return
+
+        def worker():
+            ok, data, err = ThreadsApiClient.get_me(tok)
+            if ok:
+                uid = str(data.get("id") or "")
+                uname = str(data.get("username") or "")
+                if uid:
+                    save_apiai_fields(path, {"access_token": tok, "user_id": uid})
+                self.scheduler.log(f"[{acc_id}] トークン接続OK! @{uname} (ID: {uid})")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("接続OK", f"接続成功！\n\nユーザー名: @{uname}\nユーザーID: {uid}\n\nユーザーIDをExcelへ自動保存しました。")))
+            else:
+                self.scheduler.log(f"[{acc_id}] トークン確認エラー: {err}")
+                self.root.after(0, lambda: messagebox.showerror("接続失敗", err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_exchange_token(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        tok = str(self.vars["access_token"].get()).strip()
+        sec = str(self.vars["app_secret"].get()).strip()
+        if not tok or not sec:
+            messagebox.showwarning("入力不足", "短期トークンと Threads App Secret の両方を入力してください。")
+            return
+
+        def worker():
+            ok, data, err = ThreadsApiClient.exchange_short_to_long_token(tok, sec)
+            if ok and data.get("access_token"):
+                new_tok = str(data["access_token"]).strip()
+                days = round(int(data.get("expires_in", 5184000)) / 86400, 1)
+                stamp = f"{datetime.now().strftime('%Y-%m-%d %H:%M')} 長期変換済(約{days}日)"
+                save_apiai_fields(path, {"access_token": new_tok, "app_secret": sec, "token_updated_at": stamp})
+                self.scheduler.record_token_refreshed(acc_id, new_tok)
+                self.scheduler.log(f"[{acc_id}] 長期トークンへ変換完了（有効期間 約{days}日）")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("変換成功", f"長期トークン(約{days}日)へ変換し、Excelへ自動保存しました！")))
+            else:
+                self.scheduler.log(f"[{acc_id}] 長期トークン変換失敗: {err}")
+                self.root.after(0, lambda: messagebox.showerror("変換失敗", err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_refresh_token(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        tok = str(self.vars["access_token"].get()).strip()
+        if not tok:
+            messagebox.showwarning("未入力", "長期アクセストークンを入力してください。")
+            return
+
+        def worker():
+            ok, data, err = ThreadsApiClient.refresh_long_lived_token(tok)
+            if ok and data.get("access_token"):
+                new_tok = str(data["access_token"]).strip()
+                days = round(int(data.get("expires_in", 5184000)) / 86400, 1)
+                stamp = f"{datetime.now().strftime('%Y-%m-%d %H:%M')} 更新済(約{days}日)"
+                save_apiai_fields(path, {"access_token": new_tok, "token_updated_at": stamp})
+                self.scheduler.record_token_refreshed(acc_id, new_tok)
+                self.scheduler.log(f"[{acc_id}] 長期トークン期限を約{days}日に延長しました")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("更新成功", f"トークン有効期限を約{days}日に延長し、Excelへ保存しました！")))
+            else:
+                self.scheduler.log(f"[{acc_id}] トークン更新失敗: {err}")
+                self.root.after(0, lambda: messagebox.showerror("更新失敗", err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_test_post(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        cfg = self.account_configs.get(acc_id)
+        if cfg and cfg.daily_post_limit > 0:
+            today_cnt = self.scheduler.get_today_post_count(acc_id, cfg)
+            if today_cnt >= cfg.daily_post_limit:
+                if not messagebox.askyesno(
+                    "本日上限に達しています",
+                    f"アカウント「{acc_id}」は本日の最大投稿数上限（{today_cnt}/{cfg.daily_post_limit}件）に達しています。\n\n手動テスト投稿をこのまま実行しますか？",
+                ):
+                    return
+        if not messagebox.askyesno("テスト投稿の確認", f"アカウント「{acc_id}」でAI文章を生成し、今すぐThreads公式APIへ1件投稿しますか？"):
+            return
+
+        def worker():
+            ok, msg = self.scheduler.execute_post_once(acc_id, path, from_scheduler=False)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("投稿成功", msg) if ok else messagebox.showerror("投稿失敗", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_delete_selected_post(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        sel = self.hist_tree.selection()
+        if not sel:
+            messagebox.showinfo("未選択", "履歴一覧から削除したい投稿を選択してください。")
+            return
+        vals = self.hist_tree.item(sel[0], "values")
+        media_id = str(vals[2]).strip() if len(vals) > 2 else ""
+        if not media_id:
+            return
+        if not messagebox.askyesno("削除確認", f"投稿ID: {media_id}\nをThreads公式APIから完全に削除しますか？"):
+            return
+
+        cfg = self.account_configs.get(acc_id)
+        tok = cfg.access_token if cfg else ""
+
+        def worker():
+            ok, err = ThreadsApiClient.delete_post(tok, media_id)
+            if ok:
+                done_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+                mark_apiai_history_deleted(path, media_id, deleted_at=done_at)
+                self.scheduler.log(f"[{acc_id}] 公式APIで削除完了: ID={media_id} ({done_at})")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("削除完了", f"投稿 (ID: {media_id}) を削除しました。")))
+            else:
+                self.scheduler.log(f"[{acc_id}] 削除失敗: {err}")
+                self.root.after(0, lambda: messagebox.showerror("削除失敗", err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_run_autodelete_now(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+
+        def worker():
+            cnt, msg = self.scheduler.run_auto_delete_for_account(acc_id, path, silent=False)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("自動削除チェック完了", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_close(self) -> None:
+        if self.scheduler.is_running:
+            if not messagebox.askyesno("終了確認", "自動監視が実行中です。停止してアプリを終了しますか？"):
+                return
+            self.scheduler.stop()
+        self.root.destroy()
+
+
+def main() -> None:
+    try:
+        root = tk.Tk()
+        ThreadsApiAiApp(root)
+        root.mainloop()
+    except Exception:
+        import traceback
+        err_text = traceback.format_exc()
+        err_log = os.path.join(BASE_DIR, "launch_error.log")
+        try:
+            with open(err_log, "a", encoding="utf-8") as f:
+                f.write(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Unhandled exception:\n{err_text}\n")
+        except Exception:
+            pass
+        try:
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showerror("起動エラー", f"エラーが発生しました（launch_error.log に記録しました）:\n\n{err_text[:600]}")
+            r.destroy()
+        except Exception:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    main()

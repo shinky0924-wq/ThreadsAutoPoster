@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { ShieldCheck, CheckCircle2, AlertTriangle, Download, Rocket, ExternalLink, X, Info } from 'lucide-react';
 import { extractUserIdFromToken } from '../utils/spintax';
-import { RAW_PROFILE_LAUNCHER_PY } from '../data/rawProfileLauncher';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -22,8 +21,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleDownloadLauncher = () => {
+  const handleDownloadLauncher = async () => {
     try {
+      const { RAW_PROFILE_LAUNCHER_PY } = await import('../data/rawProfileLauncher');
       const blob = new Blob([RAW_PROFILE_LAUNCHER_PY], { type: 'text/x-python;charset=utf-8' });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');

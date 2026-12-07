@@ -93,7 +93,18 @@ function isDailyGreetingSheet(sname: string, rawRows?: any[][]): boolean {
   return sl.includes('daily') && sl.includes('post');
 }
 
+function isMuseSettingsSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
+  if (!compact) return false;
+  return (
+    ['muse設定', 'musesetting', 'musesettings', 'muse'].includes(compact) ||
+    compact.startsWith('muse設定') ||
+    compact.startsWith('muse')
+  );
+}
+
 function isAiPostSheetName(sname: string): boolean {
+  if (isMuseSettingsSheetName(sname)) return false;
   const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-]+/g, '');
   if (!compact) return false;
   return compact === 'aiポスト' || compact === 'aipost' || compact === 'aiposts' || compact === 'ai投稿' || compact === 'ai自動投稿';
@@ -109,16 +120,20 @@ function isAutoDeleteSheetName(sname: string): boolean {
   );
 }
 
-function isAiNgWordsSheetName(sname: string): boolean {
+function isAiNgSheetName(sname: string): boolean {
   const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
   if (!compact) return false;
   return (
-    compact === 'ai出力ng語句' ||
-    compact === 'ng語句' ||
-    compact === 'aingwords' ||
+    ['ai出力ng語句', 'ng語句', 'ng設定', 'ngリスト', 'aing', 'aing語句', 'ngwords'].includes(compact) ||
     compact.includes('ai出力ng') ||
     compact.includes('ng語句')
   );
+}
+
+function isAiNgWordsSheetName(sname: string): boolean {
+  if (isMuseSettingsSheetName(sname)) return false;
+  if (isApiAiNgSheetName(sname)) return false;
+  return isAiNgSheetName(sname);
 }
 
 function isDetectionSettingsSheetName(sname: string): boolean {
@@ -143,25 +158,45 @@ function isRetrySkipSettingsSheetName(sname: string): boolean {
   );
 }
 
+function isApiAiNgSheetName(sname: string): boolean {
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
+  if (!compact) return false;
+  return (
+    ['apiai出力ng語句', 'apiaing語句', 'apiai設定ng語句', 'apiaing'].includes(compact) ||
+    (compact.startsWith('apiai') && (compact.includes('ng語句') || compact.includes('ai出力ng') || compact.includes('ng設定')))
+  );
+}
+
+function isApiAiSheetName(sname: string): boolean {
+  if (isApiAiNgSheetName(sname)) return false;
+  const compact = String(sname || '').trim().toLowerCase().replace(/[\s　_\-:=]+/g, '');
+  if (!compact) return false;
+  return ['apiai', 'apiai設定', 'threadsapi'].includes(compact) || compact.startsWith('apiai');
+}
+
 function isSystemSheetName(sname: string, rawRows?: any[][]): boolean {
   const s = String(sname || '').trim();
   const sl = s.toLowerCase();
   if (!s) return true;
   if (isAiPostSheetName(s)) return true;
   if (isAutoDeleteSheetName(s)) return true;
-  if (isAiNgWordsSheetName(s)) return true;
+  if (isMuseSettingsSheetName(s)) return true;
+  if (isApiAiNgSheetName(s)) return true;
+  if (isApiAiSheetName(s)) return true;
+  if (isAiNgSheetName(s)) return true;
   if (isDetectionSettingsSheetName(s)) return true;
   if (isRetrySkipSettingsSheetName(s)) return true;
   if (
     rawRows &&
     rawRows.slice(0, 6).some((row) =>
       (row || []).some((c) => {
-        const cs = String(c ?? '');
+        const t = String(c ?? '');
         return (
-          cs.includes('自動削除アクション') ||
-          cs.includes('検知対策項目') ||
-          cs.includes('スキップ・再試行項目') ||
-          cs.includes('NG語句（AI出力')
+          t.includes('自動削除アクション') ||
+          t.includes('検知対策項目') ||
+          t.includes('スキップ・再試行項目') ||
+          t.includes('NG語句 (AI出力') ||
+          t.includes('NG語句（AI出力')
         );
       })
     )
@@ -250,6 +285,25 @@ export async function buildStyledAccountWorkbook(
   const greenFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF166534' } };
   const amberFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF92400E' } };
   const redFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF991B1B' } };
+
+  // 0. 共通・アカウント保護設定シート群をExcelタブの一番左へ配置
+  //    (1) 自動削除設定（元ツール・Muse・APIAI 全モード共通）
+  const delWs = wb.addWorksheet('自動削除設定', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+  });
+  populateAutoDeleteWorksheet(delWs, account.autoDeleteConfig);
+
+  //    (2) 検知・ログアウト対策設定（アカウント保護設定）
+  const detWs = wb.addWorksheet('検知・ログアウト対策設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  });
+  populateDetectionSettingsWorksheet(detWs, account.detectionSettings);
+
+  //    (3) スキップ・再試行設定（エラー時保護・再試行設定）
+  const rsWs = wb.addWorksheet('スキップ・再試行設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  });
+  populateRetrySkipWorksheet(rsWs, account.retrySkipSettings);
 
   // 1. テーマ別投稿シート群 (Excel下部シートタブでテーマ・実行時間・曜日・ポスト間隔・投稿モード・文章を直接管理。設定シートは廃止)
   const themeBuckets = new Map<string, PostItem[]>();
@@ -466,31 +520,937 @@ export async function buildStyledAccountWorkbook(
   });
   populateAiPostWorksheet(aiWs, account.aiPostConfig, account.aiPostHistory);
 
-  // 3. 自動削除設定シート（固定・AI双方のアカウント別自動削除ルール）
-  const delWs = wb.addWorksheet('自動削除設定', {
-    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
-  });
-  populateAutoDeleteWorksheet(delWs, account.autoDeleteConfig);
-
-  // 4. AI出力NG語句シート
+  // 3. AI出力NG語句シート（暗赤ヘッダー・1=ON/0=OFF個別トグル・メモ3列レイアウト）
   const ngWs = wb.addWorksheet('AI出力NG語句', {
     views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
   });
-  populateAiNgWordsWorksheet(ngWs, account.aiNgWords);
+  if (account.aiNgWords && account.aiNgWords.length > 0) {
+    populateAiNgWordsWorksheet(ngWs, account.aiNgWords);
+  } else {
+    populateAiNgWorksheet(ngWs);
+  }
 
-  // 5. 検知・ログアウト対策設定シート
-  const detWs = wb.addWorksheet('検知・ログアウト対策設定', {
-    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  // 5. Muse設定シート（Muse専用マスターON/OFF・プロキシ・Muse URL・送信プロンプト管理）
+  const museWs = wb.addWorksheet('Muse設定', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
   });
-  populateDetectionSettingsWorksheet(detWs, account.detectionSettings);
+  populateMuseSettingsWorksheet(museWs, account);
 
-  // 6. スキップ・再試行設定シート（検知・ログアウト対策とは別シートで登録）
-  const rsWs = wb.addWorksheet('スキップ・再試行設定', {
-    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+  // 6. Muse設定基本シート（Muse専用の固定ポストシート。既存ツールの『基本』と完全分離）
+  const museBasicWs = wb.addWorksheet('Muse設定基本', {
+    views: [{ state: 'frozen', ySplit: 4, showGridLines: true }],
   });
-  populateRetrySkipWorksheet(rsWs, account.retrySkipSettings);
+  populateMuseBasicWorksheet(museBasicWs, account);
+
+  // 7. Muse設定AIポストシート（Muse専用のAIポストシート。既存ツールの『AIポスト』と完全分離）
+  const museAiWs = wb.addWorksheet('Muse設定AIポスト', {
+    views: [{ state: 'frozen', ySplit: 8, showGridLines: true }],
+  });
+  populateAiPostWorksheet(
+    museAiWs,
+    {
+      ...createDefaultAiPostConfig(),
+      enabled: false,
+      memo: '【Muse専用】AIポストシート（既存ツールの『AIポスト』とは完全分離。使うとき「有効」に変更）',
+    },
+    []
+  );
+
+  // 8. Muse設定AI出力NG語句シート（Muse専用のNG語句シート。既存ツールの『AI出力NG語句』と完全分離）
+  const museNgWs = wb.addWorksheet('Muse設定AI出力NG語句', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+  });
+  populateAiNgWorksheet(museNgWs);
+
+  // 9. アカウント設定シート（Threads公式API・スケジュール・AIエンジン設定）
+  const apiaiWs = wb.addWorksheet('アカウント設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF0F766E' } },
+  });
+  populateApiAiWorksheet(apiaiWs, account);
+
+  // 10. AIプロンプトシート（13項目のAIプロンプト設定）
+  const aiPromptWs = wb.addWorksheet('AIプロンプト', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF4C1D95' } },
+  });
+  populateAiPromptWorksheet(aiPromptWs);
+
+  // 11. 出力NGワードシート（APIAI専用のNGワードシート）
+  const apiaiNgWs = wb.addWorksheet('出力NGワード', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FFB91C1C' } },
+  });
+  populateAiNgWorksheet(apiaiNgWs);
+
+  // 12. ログシート（公式API投稿・削除ログ専用シート）
+  const apiLogWs = wb.addWorksheet('ログ', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF312E81' } },
+  });
+  populateApiLogWorksheet(apiLogWs);
 
   return wb;
+}
+
+export function populateMuseBasicWorksheet(
+  ws: ExcelJS.Worksheet,
+  account?: Partial<AccountInfo>
+): void {
+  ws.views = [{ state: 'frozen', ySplit: 4, showGridLines: true }];
+  ws.columns = [
+    { width: 12 },
+    { width: 56 },
+    { width: 20 },
+    { width: 16 },
+    { width: 18 },
+    { width: 24 },
+    { width: 24 },
+    { width: 16 },
+    { width: 22 },
+    { width: 28 },
+  ];
+
+  const metaHdrFill = solidFill('FF4C1D95');
+  const metaValFill = solidFill('FFEDE9FE');
+  const postHdrFill = solidFill('FF5B21B6');
+  const idColFill = solidFill('FFF1F5F9');
+  const schedColFill = solidFill('FFF5F3FF');
+  const oddFill = solidFill('FFFFFFFF');
+  const evenFill = solidFill('FFF8FAFC');
+  const greenFill = solidFill('FFDCFCE7');
+  const amberFill = solidFill('FFFEF3C7');
+  const redFill = solidFill('FFFEE2E2');
+
+  const hdrBorder = thinBorder('FF312E81');
+  const dataBorder = thinBorder('FFCBD5E1');
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const metaValFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF312E81' } };
+  const bodyFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF0F172A' } };
+  const greenFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF166534' } };
+  const amberFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF92400E' } };
+  const redFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF991B1B' } };
+
+  const intervalVal =
+    account?.minIntervalMinutes && account?.maxIntervalMinutes
+      ? `${account.minIntervalMinutes}〜${account.maxIntervalMinutes}分`
+      : '60〜180分';
+
+  const metaHeaders = ['実行時間', '曜日', 'ポスト間隔', '投稿モード', '有効/無効', 'メモ'];
+  const r1 = ws.getRow(1);
+  r1.height = 26;
+  metaHeaders.forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = metaHdrFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  const metaValues = [
+    account?.activeHours || '0:00-0:00',
+    '毎日',
+    intervalVal,
+    '0: 上から順',
+    '有効',
+    '【Muse専用】固定ポストシート（既存ツールの『基本』とは完全分離。下の表にMuse用投稿文を記入）',
+  ];
+  const r2 = ws.getRow(2);
+  r2.height = 34;
+  metaValues.forEach((val, idx) => {
+    const cell = r2.getCell(idx + 1);
+    cell.value = val;
+    cell.border = dataBorder;
+    if (idx === 4) {
+      cell.fill = greenFill;
+      cell.font = greenFont;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    } else {
+      cell.fill = metaValFill;
+      cell.font = metaValFont;
+      cell.alignment = { horizontal: idx === 5 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+    }
+  });
+
+  ws.getRow(3).height = 12;
+
+  const postHeaders = [
+    'ID',
+    'ポスト文章',
+    '投稿時間',
+    '曜日',
+    '削除時間',
+    'コミュニティまたはトピック',
+    '画像ファイルパス',
+    'ステータス',
+    '投稿完了日時',
+    'エラー内容',
+  ];
+  const r4 = ws.getRow(4);
+  r4.height = 28;
+  postHeaders.forEach((lbl, idx) => {
+    const cell = r4.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = postHdrFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  for (let rIdx = 5; rIdx <= 64; rIdx++) {
+    const row = ws.getRow(rIdx);
+    row.height = 24;
+    const baseFill = rIdx % 2 === 1 ? oddFill : evenFill;
+    for (let c = 1; c <= 10; c++) {
+      const cell = row.getCell(c);
+      cell.value = '';
+      cell.border = dataBorder;
+      cell.font = bodyFont;
+      if (c === 3 || c === 4 || c === 5) cell.numFmt = '@';
+      if (c === 1) {
+        cell.fill = idColFill;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else if (c === 3 || c === 4 || c === 5) {
+        cell.fill = schedColFill;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else if (c === 8) {
+        cell.fill = baseFill;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else {
+        cell.fill = baseFill;
+        cell.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+      }
+    }
+  }
+
+  ws.addConditionalFormatting({
+    ref: 'H5:H300',
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"投稿済"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"投稿完了"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 3, formulae: ['"未投稿"'], style: { fill: amberFill, font: amberFont } },
+      { type: 'cellIs', operator: 'equal', priority: 4, formulae: ['"エラー"'], style: { fill: redFill, font: redFont } },
+    ],
+  });
+  ws.addConditionalFormatting({
+    ref: 'E2',
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"有効"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"無効"'], style: { fill: redFill, font: redFont } },
+    ],
+  });
+}
+
+export const DEFAULT_AI_NG_ROWS: Array<[string, '1=ON' | '0=OFF', string]> = [
+  ['この投稿者に向けて', '1=ON', 'AI作成拒否の定型前置き'],
+  ['作成することはできません', '1=ON', 'AI作成拒否文'],
+  ['できかねます', '1=ON', 'AI拒否表現'],
+  ['成人確認を徹底し', '1=ON', 'AI倫理ガイドライン定型文'],
+  ['法令遵守について事実だけを明示', '1=ON', 'AI倫理ガイドライン定型文'],
+  ['お応えできません', '1=ON', 'AIリクエスト拒否'],
+  ['控えさせていただきます', '1=ON', 'AI作成拒否表現'],
+  ['ポリシーに反する', '1=ON', 'AIポリシー違反警告'],
+  ['ガイドラインに違反', '1=ON', 'AIガイドライン警告'],
+  ['I cannot create', '1=ON', '英語AI作成拒否'],
+  ["I'm sorry, but", '1=ON', '英語AI拒否前置き'],
+];
+
+export function populateAiNgWorksheet(
+  ws: ExcelJS.Worksheet,
+  rows: Array<[string, string, string]> = DEFAULT_AI_NG_ROWS
+): void {
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [
+    { width: 42 },
+    { width: 18 },
+    { width: 34 },
+  ];
+
+  const hdrFill = solidFill('FF8B1A1A');
+  const roseFill = solidFill('FFFFF5F5');
+  const whiteFill = solidFill('FFFFFFFF');
+  const offFill = solidFill('FFF1F5F9');
+  const hdrBorder = thinBorder('FF6B1111');
+  const dataBorder = thinBorder('FFCBD5E1');
+
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const phraseFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF111827' } };
+  const onFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF111827' } };
+  const offFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF64748B' } };
+  const memoFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF1F2937' } };
+
+  const headers = ['NG語句 (AI出力に含まれたらスキップ)', '有効(1=ON/0=OFF)', 'メモ・備考'];
+  const r1 = ws.getRow(1);
+  r1.height = 28;
+  headers.forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = hdrFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = {
+      horizontal: idx === 1 ? 'center' : 'left',
+      vertical: 'middle',
+      wrapText: true,
+    };
+    if (idx === 1) {
+      cell.note = '1=ON（または 1 / ON / 有効）で有効、0=OFF（または 0 / OFF / 無効）で一時無効化できます。';
+    }
+  });
+
+  const totalRows = rows.length + 25;
+  for (let i = 0; i < totalRows; i++) {
+    const rIdx = i + 2;
+    const row = ws.getRow(rIdx);
+    row.height = 26;
+    const item = i < rows.length ? rows[i] : ['', '', ''];
+    const [phrase, statusVal, memo] = item;
+    const isOff = statusVal.trim().startsWith('0') || statusVal.trim().toUpperCase() === 'OFF';
+
+    const c1 = row.getCell(1);
+    c1.value = phrase;
+    c1.fill = roseFill;
+    c1.font = phraseFont;
+    c1.border = dataBorder;
+    c1.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+    const c2 = row.getCell(2);
+    c2.value = statusVal;
+    c2.fill = statusVal ? (isOff ? offFill : roseFill) : roseFill;
+    c2.font = isOff ? offFont : onFont;
+    c2.border = dataBorder;
+    c2.numFmt = '@';
+    c2.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const c3 = row.getCell(3);
+    c3.value = memo;
+    c3.fill = whiteFill;
+    c3.font = memoFont;
+    c3.border = dataBorder;
+    c3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  }
+
+  const cfEnd = Math.max(totalRows + 20, 80);
+  ws.addConditionalFormatting({
+    ref: `B2:B${cfEnd}`,
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"1=ON"'], style: { fill: roseFill, font: onFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"0=OFF"'], style: { fill: offFill, font: offFont } },
+    ],
+  });
+}
+
+export function populateMuseSettingsWorksheet(
+  ws: ExcelJS.Worksheet,
+  account?: Partial<AccountInfo>
+): void {
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [
+    { width: 26 },
+    { width: 14 },
+    { width: 42 },
+    { width: 62 },
+  ];
+
+  const hdrFill = solidFill('FF4C1D95');
+  const keyFill = solidFill('FFF5F3FF');
+  const valFill = solidFill('FFFFFFFF');
+  const memoFill = solidFill('FFF8FAFC');
+  const greenFill = solidFill('FFDCFCE7');
+  const redFill = solidFill('FFFEE2E2');
+  const hdrBorder = thinBorder('FF312E81');
+  const dataBorder = thinBorder('FFCBD5E1');
+
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const keyFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF312E81' } };
+  const valFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF0F172A' } };
+  const memoFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF475569' } };
+  const greenFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF166534' } };
+  const redFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF991B1B' } };
+
+  const headers = ['設定項目', 'ON/OFF', '設定値', '説明・Muse向けメモ'];
+  const r1 = ws.getRow(1);
+  r1.height = 28;
+  headers.forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = hdrFill;
+    cell.font = hdrFont;
+    cell.border = hdrBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    if (lbl === 'ON/OFF') {
+      cell.note = 'ON または OFF（1 / 0、有効 / 無効 も可）でアカウント単位の機能切替ができます。';
+    }
+  });
+
+  const intervalVal =
+    account?.minIntervalMinutes && account?.maxIntervalMinutes
+      ? `${account.minIntervalMinutes}〜${account.maxIntervalMinutes}分`
+      : '60〜180分';
+  const autoDelOn = Boolean(account?.autoDeleteConfig?.fixed?.enabled || account?.autoDeleteConfig?.ai?.enabled);
+  const proxyVal = String(account?.proxy || '').trim();
+
+  const defaultRows: Array<[string, 'ON' | 'OFF', string, string]> = [
+    ['Museアカウント有効', account?.enabled === false ? 'OFF' : 'ON', '', 'ON: このアカウントのMuseペインを起動 / OFF: 起動対象から除外'],
+    ['Muse自動送信', 'ON', intervalVal, 'ON/OFFでこのアカウントのMuse自動送信を制御（既定の待機間隔）'],
+    ['無限ループ投稿', 'ON', '1', 'ON: 全件投稿後に自動で未投稿へ戻して無限ループ / OFF: 1周で停止'],
+    ['省トークン新規チャット切替', 'ON', '1', 'ON: 設定件数ごとに新規チャットを開いてMuseトークン消費を最小化 (1=毎回新規)'],
+    ['AI専用ウィンドウ連携', 'ON', 'ai_window_first', 'ON: Duck.ai等の別ウィンドウで本文生成→Museへ極短送信 / OFF: API優先'],
+    ['AI出力NG語句フィルタ', 'ON', 'Muse設定AI出力NG語句シート参照', 'ON: Muse送信前にPC側でNG語句をブロック（Museトークン消費0。詳細は『Muse設定AI出力NG語句』シート）'],
+    ['スキップ・再試行制御', 'ON', '再試行0回 / 連続3回で休止', 'ON: エラー時にスキップ＆連続エラー保護（再試行0回で追加トークン0）'],
+    ['左ペイン自動削除', autoDelOn ? 'ON' : 'OFF', '自動削除設定シート参照', 'ON: 左ペインThreads画面から直接削除（Museトークン消費0。詳細時間は自動削除設定シート）'],
+    ['追加NG語句 (アカウント別)', 'OFF', '', 'ON時、カンマ区切りで記入した語句をこのアカウント専用NG語句へ追加'],
+    ['プロキシ (任意)', proxyVal ? 'ON' : 'OFF', proxyVal, 'ON時、設定値のプロキシで接続（例: http://user:pass@ip:port / ip:port:user:pass）'],
+    ['Muse URL (空欄=既定)', 'OFF', '', 'ON時、設定値のMuse URLを使用（空欄時はmuse_config.jsonの既定URLを使用）'],
+    [
+      'Muse送信プロンプト',
+      'ON',
+      '以下の文章を一切改変せず、そのままThreadsに投稿してください。\n\n{text}',
+      'Museへ渡す極短プロンプト（{text}が投稿本文に置換されます）',
+    ],
+  ];
+
+  defaultRows.forEach(([key, onoff, val, memo], idx) => {
+    const rIdx = idx + 2;
+    const row = ws.getRow(rIdx);
+    const isOn = onoff === 'ON';
+    [key, onoff, val, memo].forEach((v, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = v;
+      cell.border = dataBorder;
+      if (cIdx === 0) {
+        cell.fill = keyFill;
+        cell.font = keyFont;
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      } else if (cIdx === 1) {
+        cell.fill = isOn ? greenFill : redFill;
+        cell.font = isOn ? greenFont : redFont;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      } else if (cIdx === 2) {
+        cell.fill = valFill;
+        cell.font = valFont;
+        cell.numFmt = '@';
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      } else {
+        cell.fill = memoFill;
+        cell.font = memoFont;
+        cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+      }
+    });
+    row.height = val.includes('\n') ? 38 : 28;
+  });
+
+  ws.addConditionalFormatting({
+    ref: 'B2:B20',
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"ON"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"OFF"'], style: { fill: redFill, font: redFont } },
+    ],
+  });
+}
+
+export function populateApiAiWorksheet(
+  ws: ExcelJS.Worksheet,
+  account?: Partial<AccountInfo>
+): void {
+  ws.views = [{ state: 'frozen', ySplit: 2, showGridLines: true }];
+  ws.columns = [
+    { width: 28 },
+    { width: 28 },
+    { width: 38 },
+    { width: 26 },
+    { width: 34 },
+    { width: 24 },
+    { width: 24 },
+  ];
+
+  const oddFill = solidFill('FFFFFFFF');
+  const greenFill = solidFill('FFDCFCE7');
+  const redFill = solidFill('FFFEE2E2');
+  const aiPurpleHdr = solidFill('FF432889');
+  const aiLavenderVal = solidFill('FFEDE9FE');
+  const aiNavyHdr = solidFill('FF231F5E');
+  const aiGuideBg = solidFill('FFFAF9FF');
+  const aiTealHdr = solidFill('FF0F766E');
+  const aiTealVal = solidFill('FFF0FDFA');
+
+  const topPurpleBorder = thinBorder('FF312E81');
+  const gridThinBorder = thinBorder('FFCBD5E1');
+  const guideDashedBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'dashed', color: { argb: 'FF94A3B8' } },
+    left: { style: 'dashed', color: { argb: 'FF94A3B8' } },
+    bottom: { style: 'dashed', color: { argb: 'FF94A3B8' } },
+    right: { style: 'dashed', color: { argb: 'FF94A3B8' } },
+  };
+
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const valPurpleFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF4338CA' } };
+  const engineValFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF312E81' } };
+  const valNormalFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF0F172A' } };
+  const guideFontBold: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF312E81' } };
+  const guideFontNormal: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF312E81' } };
+  const secLabelFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+  const secDescFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF475569' } };
+  const greenFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF166534' } };
+  const redFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF991B1B' } };
+
+  const intervalVal =
+    account?.minIntervalMinutes && account?.maxIntervalMinutes
+      ? `${account.minIntervalMinutes}〜${account.maxIntervalMinutes}分`
+      : '120〜360分';
+  const uidVal = String(account?.userId || '').trim();
+
+  // Row 1-2: スケジュール・有効/無効・メモ・1日の最大投稿数・トークン自動延長日数
+  const r1 = ws.getRow(1);
+  r1.height = 28;
+  [
+    '実行時間',
+    '曜日',
+    'ポスト間隔',
+    '有効/無効',
+    'メモ',
+    '1日の最大投稿数(0=無制限)',
+    'トークン自動延長日数(0=OFF)',
+  ].forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = idx === 6 ? aiTealHdr : aiPurpleHdr;
+    cell.font = hdrFont;
+    cell.border = topPurpleBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  const r2 = ws.getRow(2);
+  r2.height = 36;
+  const r2Vals = [
+    account?.activeHours || '0:00-0:00',
+    '毎日',
+    intervalVal,
+    '無効',
+    '【アカウント設定】A8にトークン、E4にAIキーを入れ、D2を「有効」に変更（プロンプトは隣シート「AIプロンプト」）',
+    '5',
+    '30',
+  ];
+  r2Vals.forEach((v, idx) => {
+    const cell = r2.getCell(idx + 1);
+    cell.value = v;
+    cell.border = gridThinBorder;
+    if (idx === 3) {
+      cell.fill = redFill;
+      cell.font = redFont;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    } else if (idx === 6) {
+      cell.fill = aiTealVal;
+      cell.font = secLabelFont;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    } else if (idx === 4) {
+      cell.fill = aiLavenderVal;
+      cell.font = valPurpleFont;
+      cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    } else {
+      cell.fill = aiLavenderVal;
+      cell.font = valPurpleFont;
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    }
+  });
+
+  // Row 3-4: AIエンジン設定バー
+  const r3 = ws.getRow(3);
+  r3.height = 32;
+  [
+    'AIエンジン',
+    'AIモデル名(空欄=既定自動)',
+    'AIフォールバック候補(空欄=自動切替/off=切替なし)',
+    'AI専用ウィンドウ表示(1=ON/0=OFF)',
+    'AI APIキー / 接続URL',
+    'AI失敗時リトライ回数',
+  ].forEach((lbl, idx) => {
+    const cell = r3.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = aiNavyHdr;
+    cell.font = hdrFont;
+    cell.border = topPurpleBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  const r4 = ws.getRow(4);
+  r4.height = 30;
+  ['duckai, gemini, pollinations', '', '', '0', '', '2'].forEach((v, idx) => {
+    const cell = r4.getCell(idx + 1);
+    cell.value = v;
+    cell.fill = idx === 3 ? solidFill('FFF1F5F9') : oddFill;
+    cell.font = idx === 0 || idx === 5 ? engineValFont : valNormalFont;
+    cell.border = gridThinBorder;
+    cell.numFmt = '@';
+    cell.alignment = { horizontal: idx === 4 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+  });
+
+  // Row 5-6: AIエンジン案内ガイド帯（画像と同一の順番・表記）
+  ws.mergeCells('A5:F5');
+  ws.mergeCells('A6:F6');
+  const r5 = ws.getRow(5);
+  r5.height = 34;
+  r5.getCell(1).value =
+    '【ログイン不要(優先7種): duckai / gemini / venice / plai / deepai / copilot / pollinations】 ｜ 【API・その他(13種): groq / gemini / chatgpt / grok / claude / perplexity / deepseek / qwen / mistral / openrouter / ollama / lmstudio / chrome_builtin】';
+  const r6 = ws.getRow(6);
+  r6.height = 24;
+  r6.getCell(1).value =
+    '【カンマ(,)複数指定・自動切替】例) エンジン: duckai, gemini, venice ／ 失敗時はログイン不要優先で自動切替（モデル・APIも「,」複数指定可）';
+  [r5, r6].forEach((row, rIdx) => {
+    for (let c = 1; c <= 6; c++) {
+      const cell = row.getCell(c);
+      cell.fill = aiGuideBg;
+      cell.font = rIdx === 0 ? guideFontBold : guideFontNormal;
+      cell.border = guideDashedBorder;
+      cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    }
+  });
+
+  // Row 7-8: Threads公式API 認証情報バー
+  const r7 = ws.getRow(7);
+  r7.height = 30;
+  [
+    'Threadsアクセストークン (長期60日)',
+    'ThreadsユーザーID (空欄=自動取得)',
+    'Threads App Secret (任意・長期変換用)',
+    '返信制御 (reply_control)',
+    'トークン最終更新 / 備考',
+  ].forEach((lbl, idx) => {
+    const cell = r7.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = aiTealHdr;
+    cell.font = hdrFont;
+    cell.border = gridThinBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  const r8 = ws.getRow(8);
+  r8.height = 28;
+  ['', uidVal, '', 'everyone', ''].forEach((v, idx) => {
+    const cell = r8.getCell(idx + 1);
+    cell.value = v;
+    cell.fill = aiTealVal;
+    cell.font = idx === 0 ? secLabelFont : valNormalFont;
+    cell.border = gridThinBorder;
+    cell.numFmt = '@';
+    cell.alignment = { horizontal: idx === 1 || idx === 3 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+  });
+
+  // Row 9: コミュニティまたはトピック
+  ws.mergeCells('B9:C9');
+  ws.mergeCells('D9:E9');
+  const r9 = ws.getRow(9);
+  r9.height = 28;
+  const tpLbl = r9.getCell(1);
+  tpLbl.value = 'コミュニティまたはトピック';
+  tpLbl.fill = aiTealHdr;
+  tpLbl.font = hdrFont;
+  tpLbl.border = gridThinBorder;
+  tpLbl.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  r9.getCell(2).value = '';
+  for (let c = 2; c <= 3; c++) {
+    const cell = r9.getCell(c);
+    cell.fill = aiTealVal;
+    cell.font = valNormalFont;
+    cell.border = gridThinBorder;
+    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  }
+  r9.getCell(4).value = 'Threads公式APIの topic_tag として付与（空欄時はトピックなし）';
+  for (let c = 4; c <= 5; c++) {
+    const cell = r9.getCell(c);
+    cell.fill = oddFill;
+    cell.font = secDescFont;
+    cell.border = gridThinBorder;
+    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  }
+
+  ws.addConditionalFormatting({
+    ref: 'D2',
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"有効"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"無効"'], style: { fill: redFill, font: redFont } },
+    ],
+  });
+}
+
+export function populateAiPromptWorksheet(ws: ExcelJS.Worksheet): void {
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [
+    { width: 30 },
+    { width: 66 },
+    { width: 46 },
+  ];
+
+  const aiTblIndigoHdr = solidFill('FF312E81');
+  const oddFill = solidFill('FFFFFFFF');
+  const topPurpleBorder = thinBorder('FF312E81');
+  const gridThinBorder = thinBorder('FFCBD5E1');
+
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const secLabelFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+  const valNormalFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: false, color: { argb: 'FF0F172A' } };
+  const secDescFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF475569' } };
+
+  const r1 = ws.getRow(1);
+  r1.height = 28;
+  ['プロンプト項目 (AI送信順)', 'AIへ送る設定内容 (ここを編集)', '各項目の説明'].forEach((lbl, idx) => {
+    const cell = r1.getCell(idx + 1);
+    cell.value = lbl;
+    cell.fill = aiTblIndigoHdr;
+    cell.font = hdrFont;
+    cell.border = topPurpleBorder;
+    cell.alignment = { horizontal: 'left', vertical: 'middle' };
+  });
+
+  const APIAI_PROMPT_ROWS: Array<{ label: string; defaultValue: string; description: string; left: string; mid: string }> = [
+    {
+      label: '導入文',
+      defaultValue: '以下の内容を確認したうえで、設定されたキャラ・指示に沿った魅力的なスレッズのポストのメッセージを作成してください。',
+      description: 'AIへ渡す全体の導入文（空欄時はスキップ／入力時は「1.【導入文】」として送信）',
+      left: 'FFFFEDD5',
+      mid: 'FFFFF7ED',
+    },
+    {
+      label: 'あなたの役割',
+      defaultValue: 'あなたは読者の悩みや関心に寄り添いながら、分かりやすく魅力的な日本語のThreads(スレッズ)投稿を作成するプロのSNS運用担当です。',
+      description: 'AIにどのような立場で投稿を作成させるかを設定します（空欄時はスキップ）',
+      left: 'FFEDE9FE',
+      mid: 'FFF5F3FF',
+    },
+    {
+      label: 'キャラ設定・発信スタンス',
+      defaultValue: '親しみやすく誠実で、現場目線のリアルな体験を分かりやすく伝える発信者。',
+      description: 'アカウントの人物像・性格・発信スタンスを設定します（空欄時はスキップ）',
+      left: 'FFE0EAFF',
+      mid: 'FFF5F8FF',
+    },
+    {
+      label: '口調・文体ルール',
+      defaultValue: '丁寧で温かみのある自然な話し言葉（「〜ですよね」「〜してみてください」）。押しつけがましさは出さない。',
+      description: '語尾や口調・文体のルールを設定します（空欄時はスキップ）',
+      left: 'FFFEF3C7',
+      mid: 'FFFFFBEB',
+    },
+    {
+      label: 'ターゲット層',
+      defaultValue: '日々の暮らしや仕事を少し良くしたいと思っている20〜40代のユーザー。小さな悩みや気づきに共感しやすい層。',
+      description: '誰に向けて発信するのか（読者の属性・悩み・興味関心）を設定します（空欄時はスキップ）',
+      left: 'FFE0F2FE',
+      mid: 'FFF0F9FF',
+    },
+    {
+      label: 'ポストの目的',
+      defaultValue: '読者の疑問や不安を和らげ、安心感と信頼を積み重ねながら自然な共感・保存・プロフィール確認につなげること。',
+      description: '発信によって何を達成したいのかを設定します（空欄時はスキップ）',
+      left: 'FFFAE8FF',
+      mid: 'FFFDF4FF',
+    },
+    {
+      label: 'アカウント知識DB・DB、情報の取り扱いルール',
+      defaultValue: '・初めての方でも不安なく一歩を踏み出せる丁寧な事前サポート\n・事実と異なる誇張や未確認情報は書かない',
+      description: '投稿作成に使用する専門知識・強み・情報の取り扱いルール（空欄時はスキップ）',
+      left: 'FFCCFBF1',
+      mid: 'FFF0FDFA',
+    },
+    {
+      label: '投稿テーマ・切り口',
+      defaultValue: '・日々の小さな気づき\n・よくある失敗と対策\n・初心者向けの基本ポイント',
+      description: '複数行・カンマ区切り時は毎回1項目ずつ自動順番ループ（空欄時はスキップ）',
+      left: 'FFE0E7FF',
+      mid: 'FFEEF2FF',
+    },
+    {
+      label: 'Threads向け投稿設計',
+      defaultValue: '1. 共感フック（1〜2行）\n2. 具体的な気づき・視点（2〜3行）\n3. スマホで読みやすい改行で150〜300文字目安',
+      description: 'Threadsならではの構成・改行・冒頭フック設計（空欄時はスキップ）',
+      left: 'FFDCFCE7',
+      mid: 'FFF0FDF4',
+    },
+    {
+      label: 'CTA（行動喚起）',
+      defaultValue: '最後に押し付けにならない自然な一言で共感・保存・コメントを促す。',
+      description: '返信・保存・プロフィール確認などの誘導指示（空欄時はスキップ）',
+      left: 'FFE0F7FA',
+      mid: 'FFF0FDFF',
+    },
+    {
+      label: '今回のポスト条件・作成方針（自動選定）',
+      defaultValue: '毎回、書き出しの切り口・具体例・締めくくりの表現を少しずつ変え、同じ表現の繰り返しを避けること。',
+      description: '今回の作成条件・バリエーション方針（空欄時はスキップ）',
+      left: 'FFF3E8FF',
+      mid: 'FFFAF5FF',
+    },
+    {
+      label: 'NGルール',
+      defaultValue: '・AIらしい前置き（「はい、承知しました」等）は書かない\n・過度な煽り表現や断定表現・外部リンク誘導を避ける',
+      description: '使ってはいけない言葉や禁止事項を設定します（空欄時はスキップ）',
+      left: 'FFFFE4E6',
+      mid: 'FFFFF1F2',
+    },
+    {
+      label: '出力ルール',
+      defaultValue: '前置き・説明・カギ括弧・マークダウン記号は一切付けず、そのままThreadsに投稿できる本文テキストのみを1件分出力してください。',
+      description: 'そのまま投稿に使える出力形式ルール（空欄時はスキップ）',
+      left: 'FFF1F5F9',
+      mid: 'FFF8FAFC',
+    },
+  ];
+
+  APIAI_PROMPT_ROWS.forEach((secDef, idx) => {
+    const rNum = 2 + idx;
+    const row = ws.getRow(rNum);
+    const secVal = secDef.defaultValue;
+
+    const cLbl = row.getCell(1);
+    cLbl.value = secDef.label;
+    cLbl.fill = solidFill(secDef.left);
+    cLbl.font = secLabelFont;
+    cLbl.border = gridThinBorder;
+    cLbl.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+    const cVal = row.getCell(2);
+    cVal.value = secVal;
+    cVal.fill = solidFill(secDef.mid);
+    cVal.font = valNormalFont;
+    cVal.border = gridThinBorder;
+    cVal.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+    const cDesc = row.getCell(3);
+    cDesc.value = secDef.description;
+    cDesc.fill = oddFill;
+    cDesc.font = secDescFont;
+    cDesc.border = gridThinBorder;
+    cDesc.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+
+    row.height = Math.max(
+      44,
+      estimateRowHeight(secVal, 48, 44, 180),
+      estimateRowHeight(secDef.description, 40, 44, 120)
+    );
+  });
+}
+
+export function buildStandaloneApiAiWorkbook(account?: Partial<AccountInfo>): ExcelJS.Workbook {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Threads APIAI Manager';
+  wb.created = new Date();
+
+  // 1. アカウント設定
+  const wsAcc = wb.addWorksheet('アカウント設定', {
+    views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF0F766E' } },
+  });
+  populateApiAiWorksheet(wsAcc, account);
+
+  // 2. AIプロンプト
+  const wsPrompt = wb.addWorksheet('AIプロンプト', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF4C1D95' } },
+  });
+  populateAiPromptWorksheet(wsPrompt);
+
+  // 3. 出力NGワード
+  const wsNg = wb.addWorksheet('出力NGワード', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FFB91C1C' } },
+  });
+  populateAiNgWordsWorksheet(wsNg, account?.aiNgWords);
+
+  // 4. 自動削除設定
+  const wsDel = wb.addWorksheet('自動削除設定', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FFBE123C' } },
+  });
+  populateAutoDeleteWorksheet(wsDel, account?.autoDeleteConfig);
+
+  // 5. ログ
+  const wsLog = wb.addWorksheet('ログ', {
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: true }],
+    properties: { tabColor: { argb: 'FF312E81' } },
+  });
+  populateApiLogWorksheet(wsLog);
+
+  return wb;
+}
+
+export function populateApiLogWorksheet(ws: ExcelJS.Worksheet): void {
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: true }];
+  ws.columns = [
+    { width: 14 },
+    { width: 28 },
+    { width: 52 },
+    { width: 28 },
+    { width: 16 },
+    { width: 38 },
+    { width: 20 },
+    { width: 20 },
+  ];
+
+  const aiTblIndigoHdr = solidFill('FF312E81');
+  const idColFill = solidFill('FFF1F5F9');
+  const oddFill = solidFill('FFFFFFFF');
+  const evenFill = solidFill('FFF8FAFC');
+  const greenFill = solidFill('FFDCFCE7');
+  const amberFill = solidFill('FFFEF3C7');
+  const redFill = solidFill('FFFEE2E2');
+
+  const topPurpleBorder = thinBorder('FF312E81');
+  const gridThinBorder = thinBorder('FFCBD5E1');
+  const hdrFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  const idFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF475569' } };
+  const bodyFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: false, color: { argb: 'FF1E293B' } };
+  const greenFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF166534' } };
+  const amberFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF92400E' } };
+  const redFont: Partial<ExcelJS.Font> = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF991B1B' } };
+
+  const rHdr = ws.getRow(1);
+  rHdr.height = 28;
+  [
+    'ID',
+    '選択テーマ',
+    '生成されたポスト文章',
+    'Threads投稿ID / AIエンジン',
+    'ステータス',
+    '投稿完了日時 / パーマリンク',
+    '削除予定時刻',
+    '削除完了時刻',
+  ].forEach((lbl, idx) => {
+    const c = rHdr.getCell(idx + 1);
+    c.value = lbl;
+    c.fill = aiTblIndigoHdr;
+    c.font = hdrFont;
+    c.border = topPurpleBorder;
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  for (let rIdx = 2; rIdx <= 31; rIdx++) {
+    const row = ws.getRow(rIdx);
+    row.height = 24;
+    const baseFill = rIdx % 2 === 0 ? oddFill : evenFill;
+    for (let c = 1; c <= 8; c++) {
+      const cell = row.getCell(c);
+      cell.value = '';
+      cell.border = gridThinBorder;
+      cell.fill = c === 1 ? idColFill : baseFill;
+      cell.font = c === 1 ? idFont : bodyFont;
+      cell.alignment =
+        c === 1 || c === 4 || c === 5 || c === 7 || c === 8
+          ? { horizontal: 'center', vertical: 'middle', wrapText: true }
+          : { horizontal: 'left', vertical: 'top', wrapText: true };
+    }
+  }
+
+  ws.addConditionalFormatting({
+    ref: 'E2:E1000',
+    rules: [
+      { type: 'cellIs', operator: 'equal', priority: 1, formulae: ['"投稿済"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 2, formulae: ['"投稿済(API削除済)"'], style: { fill: greenFill, font: greenFont } },
+      { type: 'cellIs', operator: 'equal', priority: 3, formulae: ['"削除済"'], style: { fill: idColFill, font: idFont } },
+      { type: 'cellIs', operator: 'equal', priority: 4, formulae: ['"指示待機"'], style: { fill: amberFill, font: amberFont } },
+      { type: 'cellIs', operator: 'equal', priority: 5, formulae: ['"エラー"'], style: { fill: redFill, font: redFont } },
+    ],
+  });
 }
 
 export function populateAutoDeleteWorksheet(
@@ -551,12 +1511,12 @@ export function populateAutoDeleteWorksheet(
   const rowsData: Array<{ action: string; desc: string; rule: AutoDeleteRuleConfig }> = [
     {
       action: '固定ポスト自動削除',
-      desc: '固定ポスト（基本・各テーマシート）投稿後の自動削除（※各行「削除時間」空欄時に適用）',
+      desc: '固定ポスト（基本・各テーマシート）投稿後の自動削除（※各行「削除時間」空欄時に適用／Muse左ペイン直接削除・トークン消費0）',
       rule: cfg.fixed,
     },
     {
       action: 'AIポスト自動削除',
-      desc: 'AIポスト投稿後の自動削除（1=ONでAI生成投稿を自動削除）',
+      desc: 'AIポスト投稿後の自動削除（1=ONでAI生成投稿を左ペインThreadsから直接削除・Museトークン消費0）',
       rule: cfg.ai,
     },
   ];
@@ -1868,10 +2828,11 @@ export async function parseExcelFile(
           }
         }
 
-        // Check for AI出力NG語句 sheet
+        // Check for AI出力NG語句 sheet (excluding Muse専用シート)
         let ngSheetName = wb.SheetNames.find((name) => isAiNgWordsSheetName(name));
         if (!ngSheetName) {
           ngSheetName = wb.SheetNames.find((name) => {
+            if (isMuseSettingsSheetName(name)) return false;
             const wsC = wb.Sheets[name];
             const rowsC = XLSX.utils.sheet_to_json<any[]>(wsC, { header: 1 });
             return rowsC.slice(0, 5).some((r) => (r || []).some((c) => String(c ?? '').includes('NG語句')));
@@ -1946,7 +2907,7 @@ export async function parseExcelFile(
         if (rsExact) retryCandidateNames.push(rsExact);
         if (detSheetName && !retryCandidateNames.includes(detSheetName)) retryCandidateNames.push(detSheetName);
         for (const sName of wb.SheetNames) {
-          if (!retryCandidateNames.includes(sName) && isSystemSheetName(sName)) {
+          if (!retryCandidateNames.includes(sName) && isSystemSheetName(sName) && !isMuseSettingsSheetName(sName) && !isApiAiSheetName(sName)) {
             retryCandidateNames.push(sName);
           }
         }

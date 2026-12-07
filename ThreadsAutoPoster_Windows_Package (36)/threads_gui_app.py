@@ -269,10 +269,25 @@ def _is_daily_greeting_sheet(sname, ws=None):
     return False
 
 
-def _is_ai_post_sheet_name(sname):
-    """固定ポストから完全分離管理される『AIポスト』シートかどうか判定"""
+def _is_muse_sheet_name(sname):
+    """Museモニター / APIAI専用シート（Muse設定* / APIAI 等）かどうか判定"""
     s = str(sname or "").strip()
     if not s:
+        return False
+    ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
+    return (
+        ns == "muse"
+        or ns.startswith("muse設定")
+        or ns.startswith("muse")
+        or ns in {"apiai", "apiai設定", "threadsapi", "threads公式api"}
+        or ns.startswith("apiai")
+    )
+
+
+def _is_ai_post_sheet_name(sname):
+    """固定ポストから完全分離管理される『AIポスト』シートかどうか判定（Muse/APIAI専用シートは除外）"""
+    s = str(sname or "").strip()
+    if not s or _is_muse_sheet_name(s):
         return False
     ns = re.sub(r'[\s　_\-:=]+', '', s.lower())
     return ns in {"aiポスト", "ai投稿", "aipost", "aiposts", "ai生成", "aigenerated", "ai"} or (
@@ -296,7 +311,7 @@ def _is_auto_delete_sheet_name(sname):
 def _is_ai_ng_words_sheet_name(sname):
     """『AI出力NG語句』シートかどうか判定"""
     s = str(sname or "").strip()
-    if not s:
+    if not s or _is_muse_sheet_name(s):
         return False
     ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
     return (
@@ -337,7 +352,7 @@ def _is_retry_skip_settings_sheet_name(sname):
 def _is_system_sheet_name(sname, ws=None):
     s = str(sname or "").strip()
     sl = s.lower()
-    if not s:
+    if not s or _is_muse_sheet_name(s):
         return True
     if _is_ai_post_sheet_name(s):
         return True
@@ -15826,6 +15841,9 @@ class ThreadsPosterGUI:
         btn_ai_fixed_win = tk.Button(toolbar2, text="🧠 AI専用Window起動(固定)", font=("Segoe UI", 9, "bold"), bg="#4338ca", fg="#e0e7ff", padx=10, pady=4, relief="flat", cursor="hand2", command=self.open_fixed_ai_window_action)
         btn_ai_fixed_win.pack(side="left", padx=3)
 
+        self.btn_muse_monitor = tk.Button(toolbar2, text="🧩 Muse / APIAI 監視", font=("Segoe UI", 9, "bold"), bg="#6d28d9", fg="#ffffff", padx=10, pady=4, relief="flat", cursor="hand2", command=self.launch_muse_monitor)
+        self.btn_muse_monitor.pack(side="left", padx=3)
+
         btn_design_gen = tk.Button(toolbar2, text="✨ 設計・投稿＆画像自動生成", font=("Segoe UI", 9, "bold"), bg="#059669", fg="#ffffff", padx=10, pady=4, relief="flat", cursor="hand2", command=self.open_account_design_generator)
         btn_design_gen.pack(side="left", padx=3)
 
@@ -18611,6 +18629,36 @@ class ThreadsPosterGUI:
             self.log("=" * 60)
         except Exception as e:
             messagebox.showerror("起動エラー", f"Chromeの起動に失敗しました:\n{e}")
+
+    def launch_muse_monitor(self):
+        """PySide6 + マルチプロセス分離型の Muse / APIAI マルチペイン監視モニターを別プロセスで起動"""
+        muse_script = os.path.join(BASE_DIR, "muse_monitor_app.py")
+        muse_bat = os.path.join(BASE_DIR, "start_muse_monitor.bat")
+        if not os.path.exists(muse_script):
+            messagebox.showerror(
+                "ファイル不足",
+                f"muse_monitor_app.py が見つかりません:\n{muse_script}\n\n"
+                "Webダッシュボードの「ダウンロードセンター」から 統合オールインワンZIP をダウンロードして同じフォルダに配置してください。"
+            )
+            return
+
+        has_pyside6 = False
+        try:
+            import importlib.util
+            has_pyside6 = importlib.util.find_spec("PySide6") is not None
+        except Exception:
+            has_pyside6 = False
+
+        try:
+            if not has_pyside6 and sys.platform == "win32" and os.path.exists(muse_bat):
+                subprocess.Popen(["cmd", "/c", muse_bat], cwd=BASE_DIR)
+                self.log("[INFO] 🧩 PySide6自動導入チェック付きで start_muse_monitor.bat を起動しました。")
+            else:
+                subprocess.Popen([sys.executable, muse_script], cwd=BASE_DIR)
+                self.log("[INFO] 🧩 Muse / APIAI マルチ監視モニター (完全マルチプロセス分離) を起動しました。")
+        except Exception as e:
+            self.log(f"[ERROR] Museモニター起動失敗: {e}")
+            messagebox.showerror("起動エラー", f"Museマルチモニターの起動に失敗しました:\n{e}")
 
     def open_browser_for_login(self):
         if not os.path.exists(self.account_config_path):

@@ -1,0 +1,238 @@
+{
+  "urls": {
+    "threads_url": "https://www.threads.net/",
+    "muse_url": "https://muse.ai/",
+    "cookie_domains": [
+      ".threads.net",
+      ".threads.com",
+      ".instagram.com"
+    ]
+  },
+  "ui": {
+    "default_columns": 2,
+    "default_pane_view_mode": "muse",
+    "embed_mode": "container",
+    "auto_approve_on_start": true,
+    "window_width": 1600,
+    "window_height": 960,
+    "min_pane_width": 520,
+    "min_pane_height": 380
+  },
+  "auto_approve": {
+    "enabled": true,
+    "match_texts": [
+      "許可する",
+      "承認",
+      "承認する",
+      "投稿を承認",
+      "Allow",
+      "Allow once",
+      "Allow & Post",
+      "Approve",
+      "Approve post",
+      "Approve & Post"
+    ],
+    "partial_match_texts": [],
+    "css_selectors": [
+      "button",
+      "[role='button']",
+      "a[role='button']",
+      "input[type='button']",
+      "input[type='submit']"
+    ],
+    "exact_css_selectors": [],
+    "required_class_keywords": [],
+    "exclude_texts": [
+      "許可しない",
+      "不許可",
+      "キャンセル",
+      "拒否",
+      "削除",
+      "Deny",
+      "Don't allow",
+      "Do not allow",
+      "Cancel",
+      "Reject",
+      "Decline",
+      "Delete"
+    ],
+    "min_delay_ms": 900,
+    "max_delay_ms": 2600,
+    "cooldown_ms": 8000,
+    "poll_interval_ms": 2500,
+    "click_method": "mouse_events"
+  },
+  "dispatch": {
+    "enabled_on_start": false,
+    "use_ai_window": true,
+    "ai_post_mode": "ai_window_first",
+    "allow_keyless_ai_fallback": false,
+    "prompt_template": "以下の文章を一切改変せず、そのままThreadsに投稿してください。\n\n{text}",
+    "use_excel_interval": true,
+    "interval_min_minutes": 60,
+    "interval_max_minutes": 180,
+    "initial_delay_min_sec": 8,
+    "initial_delay_max_sec": 30,
+    "approval_timeout_sec": 90,
+    "auto_loop": true,
+    "respect_excel_schedule": true,
+    "new_chat_every_n_posts": 1,
+    "new_chat_mode": "url_reload",
+    "new_chat_url": "https://muse.ai/",
+    "new_chat_wait_ms": 3500,
+    "new_chat_button_selectors": [
+      "a[href='/']",
+      "button[aria-label*='新しいチャット']",
+      "button[aria-label*='New chat']",
+      "button[aria-label*='New thread']"
+    ],
+    "input_selectors": [
+      "textarea[placeholder*='メッセージ']",
+      "[contenteditable='true'][aria-label*='メッセージ']",
+      "[data-lexical-editor='true']",
+      "textarea",
+      "[contenteditable='true'][role='textbox']",
+      "div[contenteditable='true']",
+      "input[type='text']"
+    ],
+    "send_button_selectors": [
+      "button[type='submit']",
+      "button[aria-label*='送信']",
+      "button[aria-label*='Send']",
+      "button[data-testid*='send']"
+    ],
+    "submit_with_enter": true
+  },
+  "ai_ng_filter": {
+    "enabled": true,
+    "use_excel_sheet_rules": true,
+    "ng_entries": [
+      {
+        "phrase": "この投稿者に向けて",
+        "enabled": true,
+        "memo": "AI作成拒否の定型前置き"
+      },
+      {
+        "phrase": "作成することはできません",
+        "enabled": true,
+        "memo": "AI作成拒否文"
+      },
+      {
+        "phrase": "できかねます",
+        "enabled": true,
+        "memo": "AI拒否表現"
+      },
+      {
+        "phrase": "成人確認を徹底し",
+        "enabled": true,
+        "memo": "AI倫理ガイドライン定型文"
+      },
+      {
+        "phrase": "法令遵守について事実だけを明示",
+        "enabled": true,
+        "memo": "AI倫理ガイドライン定型文"
+      },
+      {
+        "phrase": "お応えできません",
+        "enabled": true,
+        "memo": "AIリクエスト拒否"
+      },
+      {
+        "phrase": "控えさせていただきます",
+        "enabled": true,
+        "memo": "AI作成拒否表現"
+      },
+      {
+        "phrase": "ポリシーに反する",
+        "enabled": true,
+        "memo": "AIポリシー違反警告"
+      },
+      {
+        "phrase": "ガイドラインに違反",
+        "enabled": true,
+        "memo": "AIガイドライン警告"
+      },
+      {
+        "phrase": "I cannot create",
+        "enabled": true,
+        "memo": "英語AI作成拒否"
+      },
+      {
+        "phrase": "I'm sorry, but",
+        "enabled": true,
+        "memo": "英語AI拒否前置き"
+      }
+    ],
+    "ng_phrases": [
+      "この投稿者に向けて",
+      "作成することはできません",
+      "できかねます",
+      "成人確認を徹底し",
+      "法令遵守について事実だけを明示",
+      "お応えできません",
+      "控えさせていただきます",
+      "ポリシーに反する",
+      "ガイドラインに違反",
+      "I cannot create",
+      "I'm sorry, but"
+    ],
+    "action_on_hit": "retry_ai_then_skip",
+    "max_ai_regenerate_retries": 2,
+    "min_length": 10,
+    "max_length": 500
+  },
+  "skip_retry": {
+    "enabled": true,
+    "max_retries_per_post": 0,
+    "retry_wait_sec": 45,
+    "skip_on_error": true,
+    "mark_excel_skipped_on_fail": false,
+    "max_consecutive_errors": 3,
+    "cooldown_on_consecutive_errors_min": 30,
+    "pause_dispatch_on_consecutive_errors": false
+  },
+  "auto_delete": {
+    "enabled": false,
+    "use_excel_sheet_rules": true,
+    "fixed_enabled": false,
+    "fixed_min_minutes": 30,
+    "fixed_max_minutes": 60,
+    "fixed_max_count_per_run": 0,
+    "ai_enabled": false,
+    "ai_min_minutes": 30,
+    "ai_max_minutes": 60,
+    "ai_max_count_per_run": 0,
+    "check_interval_sec": 25
+  },
+  "ai_window": {
+    "auto_close_after_finish": true,
+    "auto_close_delay_sec": 3
+  },
+  "resource": {
+    "idle_sleep_enabled": true,
+    "idle_sleep_min_wait_sec": 90,
+    "idle_wake_before_sec": 30,
+    "post_approval_grace_sec": 18
+  },
+  "safety": {
+    "checkpoint_watch_enabled": true,
+    "pause_on_checkpoint": true,
+    "pause_on_suspended": true
+  },
+  "stealth": {
+    "hide_webdriver": true,
+    "spoof_chrome_runtime": true,
+    "spoof_plugins": true,
+    "spoof_languages": [
+      "ja-JP",
+      "ja",
+      "en-US",
+      "en"
+    ],
+    "extra_chromium_flags": [
+      "--disable-blink-features=AutomationControlled",
+      "--disable-webrtc-hw-encoding"
+    ]
+  },
+  "account_overrides": {}
+}

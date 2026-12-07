@@ -89,7 +89,7 @@ echo [1/3] Python confirmed:
 echo Location: %PY_EXE% %PY_ARGS%
 echo.
 
-echo [2/3] Installing required packages (openpyxl, playwright, pillow, pyinstaller)...
+echo [2/3] Installing required packages (openpyxl, playwright, pillow, PySide6)...
 "%PY_EXE%" %PY_ARGS% -m pip install --upgrade pip >nul 2>&1
 "%PY_EXE%" %PY_ARGS% -m pip install --user -r requirements.txt
 if !errorlevel! neq 0 (
@@ -105,9 +105,9 @@ echo ========================================================
 echo   [SUCCESS] Environment Setup Completed!
 echo ========================================================
 echo.
-echo You can now:
-echo   - Run "start_gui.bat" to launch the GUI app directly
-echo   - Run "build_exe.bat" to create x_auto_dm_gui.exe / ThreadsAutoPoster.exe
+echo You can now launch:
+echo   - "ThreadsAutoPoster.exe" or "ThreadsAutoPoster.vbs" (Main Auto Poster GUI)
+echo   - "start_muse_monitor.vbs" or "start_muse_monitor.bat" (Muse / APIAI Multi-Pane Monitor)
 echo ========================================================
 echo.
 pause

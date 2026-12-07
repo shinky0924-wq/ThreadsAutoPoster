@@ -1,16 +1,3 @@
-# 不要なキャッシュや長すぎる一時ファイルを無視する
-**/chrome_profiles/
-**/Sync Data/
-**/OptimizationGuideModelsManifest/
-**/log/
-**/error_screenshots/
-**/スクショ/
-**/startup_log.txt
-**/crash_log.txt
-**/error_log.txt
-**/execution_log.txt
-
-# Web App build & dependencies
 node_modules/
 build/
 dist/
@@ -19,8 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
-bun.lock
+.aistudio/
 __pycache__/
 *.pyc
-.aistudio/
+~$*.xlsx
 public/assets/aistudio/

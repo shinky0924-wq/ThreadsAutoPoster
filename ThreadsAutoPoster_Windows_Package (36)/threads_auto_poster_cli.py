@@ -146,7 +146,21 @@ AI_HISTORY_HEADER_ROW_DEFAULT = 10 + len(AI_PROMPT_SECTION_META)
 
 
 
+def _is_muse_sheet_name_cli(sname):
+    s = unicodedata.normalize("NFKC", str(sname or "")).strip().lower()
+    s = re.sub(r'[\s　_\-:=・]+', '', s)
+    return bool(s) and (
+        s == "muse"
+        or s.startswith("muse設定")
+        or s.startswith("muse")
+        or s in {"apiai", "apiai設定", "threadsapi", "threads公式api"}
+        or s.startswith("apiai")
+    )
+
+
 def _is_ai_post_sheet_name(sname):
+    if _is_muse_sheet_name_cli(sname):
+        return False
     s = unicodedata.normalize("NFKC", str(sname or "")).strip().lower().replace(" ", "").replace("　", "").replace("_", "")
     return s in {"aiポスト", "ai投稿", "aipost", "aiposts", "ai"} or s.startswith("aiポスト") or s.startswith("aipost")
 
@@ -3593,7 +3607,7 @@ def _is_auto_delete_sheet_name_cli(sname):
 
 def _is_ai_ng_words_sheet_name_cli(sname):
     s = unicodedata.normalize("NFKC", str(sname or "")).strip()
-    if not s:
+    if not s or _is_muse_sheet_name_cli(s):
         return False
     ns = re.sub(r'[\s　_\-:=・]+', '', s.lower())
     return (
@@ -3635,6 +3649,7 @@ def _is_system_sheet_name_cli(sname, ws=None):
         or _is_ai_ng_words_sheet_name_cli(s)
         or _is_detection_settings_sheet_name_cli(s)
         or _is_retry_skip_settings_sheet_name_cli(s)
+        or _is_muse_sheet_name_cli(s)
     ):
         return True
     if any(k in sl for k in ["日常ポスト", "日常挨拶", "日常あいさつ", "日常枠", "アカウント情報", "accountinfo", "account_info"]):
