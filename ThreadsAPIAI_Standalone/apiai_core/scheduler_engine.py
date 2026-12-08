@@ -35,6 +35,7 @@ from .excel_store import (
 )
 from .http_ai_generator import (
     _pick_theme_item,
+    format_theme_single_line,
     generate_apiai_post_text,
     list_theme_items,
     pick_selected_theme,
@@ -1116,14 +1117,15 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         items = list_theme_items(cfg.prompts)
         if not items:
-            return st.next_theme or "-"
+            return format_theme_single_line(st.next_theme) or "-"
         idx = st.rotation_index % len(items)
         theme_txt = st.next_theme if (st.next_theme and st.next_theme in items) else items[idx]
         if theme_txt in items:
             idx = items.index(theme_txt)
+        disp = format_theme_single_line(theme_txt)
         if len(items) > 1:
-            return f"[{idx + 1}/{len(items)}] {theme_txt}"
-        return theme_txt
+            return f"[{idx + 1}/{len(items)}] {disp}"
+        return disp
 
     def mark_post_deleted_state(self, account_id: str, media_id: str) -> None:
         mid = str(media_id or "").strip()
@@ -1486,7 +1488,7 @@ class ApiAiSchedulerEngine:
             if not selected_theme and st.next_theme:
                 selected_theme = st.next_theme
 
-            theme_log = f" / テーマ: {selected_theme}" if selected_theme else ""
+            theme_log = f" / テーマ: {format_theme_single_line(selected_theme)}" if selected_theme else ""
             win_log = "表示(ON)" if cfg.use_ai_window else "非表示・裏側実行(OFF)"
             self.log(
                 f"[{account_id}] AI投稿文を生成中... (エンジン: {cfg.ai_engine} / AIウィンドウ: {win_log} / 失敗時リトライ: {cfg.ai_retry_count}回{theme_log})"

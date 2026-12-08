@@ -262,13 +262,92 @@ def _can_run_http(engine: str, raw_api_keys: str) -> bool:
     return False
 
 
+_THEME_LETTER_HEADER_RE = re.compile(
+    r"^\s*(?:[A-Za-zＡ-Ｚａ-ｚ](?:[.\uFF0E\uFF09\)\uFF1A:\u3001]|(?=\s+\S))|[\[【]\s*[A-Za-zＡ-Ｚａ-ｚ]\s*[\]】])\s*\S+"
+)
+_THEME_NUMBER_HEADER_RE = re.compile(
+    r"^\s*(?:[0-9０-９]{1,2}(?:[.\uFF0E\uFF09\)\uFF1A:\u3001]|(?=\s+\S))|[\[【]\s*[0-9０-９]{1,2}\s*[\]】])\s*\S+"
+)
+_THEME_FOOTER_STOP_RE = re.compile(
+    r"^(?:[■◆●▼▶★☆【\[]\s*)?"
+    r"(?:投稿テーマ(?:の)?選定ルール|テーマ(?:の)?選定ルール|選定ルール|投稿ルール|運用ルール|作成ルール|注意事項|補足事項|前提条件|ガイドライン|ルール|注意)"
+    r"(?:\s*[】\]：:])?$"
+)
+
+
+def _extract_grouped_themes(lines: List[str], header_re: re.Pattern) -> List[Tuple[str, List[str]]]:
+    """
+    指定パターンの見出し（A. ... / 1. ... 等）配下のサブ項目のみを抽出する。
+    - 最初の見出しより前の前置き文は無視
+    - 見出しの後に『投稿テーマの選定ルール』等のルール見出しが来たらグループ収集を終了
+    """
+    groups: List[Tuple[str, List[str]]] = []
+    cur_header: Optional[str] = None
+    cur_items: List[str] = []
+
+    for raw_ln in lines:
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if header_re.match(ln):
+            if cur_header is not None and cur_items:
+                groups.append((cur_header, cur_items))
+            cur_header = ln
+            cur_items = []
+            continue
+        if cur_header is None:
+            # 最初の英語/数字見出しより前の説明文・前置きは無視
+            continue
+        if _THEME_FOOTER_STOP_RE.match(ln):
+            # 末尾の『投稿テーマの選定ルール』等のブロックに入ったら収集を止める
+            if cur_items:
+                groups.append((cur_header, cur_items))
+            cur_header = None
+            cur_items = []
+            continue
+        cleaned_item = re.sub(r"^[・•\-*]\s*", "", ln).strip()
+        if cleaned_item:
+            cur_items.append(cleaned_item)
+
+    if cur_header is not None and cur_items:
+        groups.append((cur_header, cur_items))
+    return groups
+
+
+def format_theme_single_line(theme: str) -> str:
+    """2行構成のテーマ('A. カテゴリ\\nサブ項目')をログ・1行表示向けに ' / ' 結合へ整形"""
+    parts = [ln.strip() for ln in str(theme or "").splitlines() if ln.strip()]
+    return " / ".join(parts)
+
+
 def _split_theme_items(raw_theme: str) -> List[str]:
-    """投稿テーマ (切り口) の文字列から順番ループ対象の全項目リストを返す"""
+    """
+    投稿テーマ (切り口) の文字列から順番ループ対象の全項目リストを返す。
+    - 英語見出し(A. / B. / Ａ. 等)または数字見出し(1. / １. 等)の下に複数サブ項目がある構造の場合:
+      1) 見出しより前の前置き文や末尾の『選定ルール』等は除外し、見出し配下のみを抽出
+      2) 『見出し行\\nサブ項目行』を1セットとして扱う
+      3) A1 → B1 → C1 … → A2 → B2 → C2 … の横断ローテーション順（全終了でA1へ戻る）に並べる
+    - 上記の階層構造が無い通常のリスト（1行1項目やカンマ区切り）は従来通り順番に返す
+    """
     text = str(raw_theme or "").strip()
     if not text:
         return []
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if len(lines) > 1:
+        # 1. まず英語見出し(A., B., ...)での階層構造を確認し、無ければ数字見出し(1., １., ...)を確認
+        groups = _extract_grouped_themes(lines, _THEME_LETTER_HEADER_RE)
+        if not groups:
+            groups = _extract_grouped_themes(lines, _THEME_NUMBER_HEADER_RE)
+        if groups:
+            max_len = max(len(items) for _, items in groups)
+            interleaved: List[str] = []
+            for idx in range(max_len):
+                for header, items in groups:
+                    if idx < len(items):
+                        interleaved.append(f"{header}\n{items[idx]}")
+            if interleaved:
+                return interleaved
+
         cleaned = [re.sub(r"^[・•\-*0-9０-９]+[.)．、\s]*", "", ln).strip() for ln in lines]
         cleaned = [c for c in cleaned if c]
         if cleaned:
@@ -793,7 +872,7 @@ def generate_apiai_post_text(
             for try_idx in range(max_tries):
                 prompt = build_prompt_from_sections(
                     prompts=prompts,
-                    rotation_index=rotation_index + prompt_step,
+                    rotation_index=rotation_index,
                     avoid_phrases=ng_list,
                     previous_posts=previous_posts,
                 )
