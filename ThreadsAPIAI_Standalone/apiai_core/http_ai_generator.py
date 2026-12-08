@@ -262,23 +262,30 @@ def _can_run_http(engine: str, raw_api_keys: str) -> bool:
     return False
 
 
-def _pick_theme_item(raw_theme: str, rotation_index: int) -> str:
-    """投稿テーマ (切り口) に複数項目があれば順番に1つ選んで返す"""
+def _split_theme_items(raw_theme: str) -> List[str]:
+    """投稿テーマ (切り口) の文字列から順番ループ対象の全項目リストを返す"""
     text = str(raw_theme or "").strip()
     if not text:
-        return ""
+        return []
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if len(lines) > 1:
         cleaned = [re.sub(r"^[・•\-*0-9０-９]+[.)．、\s]*", "", ln).strip() for ln in lines]
         cleaned = [c for c in cleaned if c]
         if cleaned:
-            return cleaned[rotation_index % len(cleaned)]
-    # カンマ区切りチェック
+            return cleaned
     if "、" in text or "," in text:
         parts = [p.strip() for p in re.split(r"[,、]+", text) if p.strip()]
         if len(parts) >= 2:
-            return parts[rotation_index % len(parts)]
-    return text
+            return parts
+    return [text]
+
+
+def _pick_theme_item(raw_theme: str, rotation_index: int) -> str:
+    """投稿テーマ (切り口) に複数項目があれば順番に1つ選んで返す"""
+    items = _split_theme_items(raw_theme)
+    if not items:
+        return ""
+    return items[rotation_index % len(items)]
 
 
 def _clean_section_title(raw_title: str) -> str:
@@ -288,13 +295,21 @@ def _clean_section_title(raw_title: str) -> str:
     return t
 
 
-def pick_selected_theme(prompts: Dict[str, str], rotation_index: int = 0) -> str:
-    """プロンプト辞書から今回選定された『投稿テーマ・切り口』の1項目を返す"""
+def list_theme_items(prompts: Dict[str, str]) -> List[str]:
+    """プロンプト辞書から『投稿テーマ・切り口』の全項目リストを返す"""
     for k, v in (prompts or {}).items():
         title = _clean_section_title(k)
         if ("投稿テーマ" in title or "切り口" in title) and str(v or "").strip():
-            return _pick_theme_item(str(v), rotation_index)
-    return ""
+            return _split_theme_items(str(v))
+    return []
+
+
+def pick_selected_theme(prompts: Dict[str, str], rotation_index: int = 0) -> str:
+    """プロンプト辞書から今回選定された『投稿テーマ・切り口』の1項目を返す"""
+    items = list_theme_items(prompts)
+    if not items:
+        return ""
+    return items[rotation_index % len(items)]
 
 
 def build_prompt_from_sections(

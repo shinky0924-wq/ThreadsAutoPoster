@@ -5,6 +5,8 @@ Threads APIAI 専用アプリ (超軽量・ブラウザ不要・Windows独立版
 - Muse・Chrome・Playwright・PySide6 一切不要
 - 標準ライブラリ(Tkinter + urllib) + openpyxl のみで動作
 - 複数アカウントの Threads 公式API 自動投稿・自動削除・トークン60日更新を1画面で管理
+- 再起動時もポスト待機時間・削除待機時間・削除対象ポスト・次回テーマを自動引き継ぎ
+- 待機時間リセット機能（リセットで即時投稿・即時削除）搭載
 """
 import json
 import os
@@ -23,6 +25,7 @@ if BASE_DIR not in sys.path:
 from apiai_core.excel_store import (
     HAS_OPENPYXL,
     ApiAiAccountConfig,
+    AutoDeleteConfig,
     create_standalone_account_excel,
     format_auto_delete_badge,
     load_apiai_config,
@@ -44,15 +47,18 @@ class ThreadsApiAiApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("Threads APIAI 専用マネージャー（超軽量・ブラウザ不要版）")
-        self.root.geometry("1120x740")
-        self.root.minsize(960, 640)
+        self.root.geometry("1200x770")
+        self.root.minsize(980, 660)
 
         self.accounts_dir = self._load_saved_dir()
         os.makedirs(self.accounts_dir, exist_ok=True)
 
         self.account_items: List[Tuple[str, str]] = []
         self.account_configs: Dict[str, ApiAiAccountConfig] = {}
+        self.account_del_configs: Dict[str, AutoDeleteConfig] = {}
         self.selected_account_id: Optional[str] = None
+        self._startup_logged_accounts: set = set()
+        self._ui_tick_after_id: Optional[str] = None
 
         self.scheduler = ApiAiSchedulerEngine(
             log_dir=os.path.join(BASE_DIR, "logs"),
@@ -62,7 +68,8 @@ class ThreadsApiAiApp:
 
         self._setup_style()
         self._build_ui()
-        self.reload_accounts()
+        self.reload_accounts(log_inherited=True)
+        self._schedule_ui_tick()
 
         if not HAS_OPENPYXL:
             messagebox.showwarning(
@@ -119,8 +126,11 @@ class ThreadsApiAiApp:
         style.configure(".", font=("Meiryo UI", 9))
         style.configure("TFrame", background="#0f172a")
         style.configure("Card.TFrame", background="#1e293b")
+        style.configure("ResetBar.TFrame", background="#172554")
         style.configure("TLabel", background="#0f172a", foreground="#e2e8f0")
         style.configure("Card.TLabel", background="#1e293b", foreground="#e2e8f0")
+        style.configure("ResetBar.TLabel", background="#172554", foreground="#bfdbfe", font=("Meiryo UI", 8, "bold"))
+        style.configure("ResetHint.TLabel", background="#172554", foreground="#93c5fd", font=("Meiryo UI", 8))
         style.configure("Muted.TLabel", background="#1e293b", foreground="#94a3b8", font=("Meiryo UI", 8))
         style.configure("Header.TLabel", background="#0f172a", foreground="#f8fafc", font=("Meiryo UI", 12, "bold"))
         style.configure("TButton", padding=(10, 5), background="#334155", foreground="#f8fafc", borderwidth=0)
@@ -131,6 +141,10 @@ class ThreadsApiAiApp:
         style.map("Danger.TButton", background=[("active", "#ef4444")])
         style.configure("Accent.TButton", padding=(10, 5), background="#4f46e5", foreground="#ffffff", font=("Meiryo UI", 9, "bold"))
         style.map("Accent.TButton", background=[("active", "#6366f1")])
+        style.configure("Warn.TButton", padding=(9, 4), background="#b45309", foreground="#ffffff", font=("Meiryo UI", 8, "bold"))
+        style.map("Warn.TButton", background=[("active", "#d97706")])
+        style.configure("ResetSub.TButton", padding=(9, 4), background="#1d4ed8", foreground="#ffffff", font=("Meiryo UI", 8, "bold"))
+        style.map("ResetSub.TButton", background=[("active", "#2563eb")])
 
         style.configure(
             "Treeview",
@@ -171,8 +185,8 @@ class ThreadsApiAiApp:
         )
         self.status_badge.pack(side=tk.RIGHT, padx=(8, 0))
 
-        # Action Toolbar
-        bar = ttk.Frame(self.root, padding=(12, 4, 12, 8))
+        # Action Toolbar (Row 1)
+        bar = ttk.Frame(self.root, padding=(12, 4, 12, 6))
         bar.pack(fill=tk.X)
 
         self.btn_start = ttk.Button(bar, text="▶ すべて自動監視開始", style="Primary.TButton", command=self._on_start)
@@ -188,34 +202,50 @@ class ThreadsApiAiApp:
         ttk.Button(bar, text="📄 選択Excelを開く", command=self._on_open_excel).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(bar, text="🔄 再読み込み", command=self.reload_accounts).pack(side=tk.RIGHT)
 
+        # Wait-Time Reset Bar (Row 2)
+        rbar = ttk.Frame(self.root, style="ResetBar.TFrame", padding=(12, 5, 12, 5))
+        rbar.pack(fill=tk.X, padx=12, pady=(0, 8))
+
+        ttk.Label(rbar, text="⏱ 待機時間リセット（即時実行）:", style="ResetBar.TLabel").pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(rbar, text="⚡ ポスト待機リセット → 即時投稿", style="Warn.TButton", command=self._on_reset_post_wait).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(rbar, text="🗑 削除待機リセット → 即時削除", style="Warn.TButton", command=self._on_reset_delete_wait).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(rbar, text="🔁 選択アカウント両方リセット (削除&投稿)", style="ResetSub.TButton", command=self._on_reset_both_waits).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(rbar, text="🌐 全有効アカウント待機リセット", command=self._on_reset_all_accounts_waits).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(rbar, text="※再起動時もポスト待機・削除待機・削除対象・テーマを自動引き継ぎ", style="ResetHint.TLabel").pack(side=tk.RIGHT)
+
         # PanedWindow: Top Account Table + Bottom Detail Notebook
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 12))
 
         # Upper: Account List Table
         tbl_frame = ttk.Frame(paned)
-        cols = ("account", "enabled", "status", "daily", "token", "engine", "schedule", "next_run", "autodel", "result")
+        cols = ("account", "enabled", "status", "daily", "token", "engine", "next_run", "next_del", "next_theme", "autodel", "result")
         self.tree = ttk.Treeview(tbl_frame, columns=cols, show="headings", selectmode="browse", height=9)
         headers = [
-            ("account", "アカウントID", 125),
-            ("enabled", "有効/無効", 68),
-            ("status", "動作状態", 104),
-            ("daily", "本日投稿", 74),
-            ("token", "APIトークン", 78),
-            ("engine", "AIエンジン", 125),
-            ("schedule", "時間帯 / 間隔", 140),
-            ("next_run", "次回投稿予定", 96),
-            ("autodel", "自動削除", 108),
-            ("result", "最終結果", 200),
+            ("account", "アカウントID", 118),
+            ("enabled", "有効/無効", 64),
+            ("status", "動作状態", 92),
+            ("daily", "本日投稿", 66),
+            ("token", "トークン", 66),
+            ("engine", "AIエンジン", 104),
+            ("next_run", "次回投稿 / 待機", 122),
+            ("next_del", "次回削除 / 待機", 126),
+            ("next_theme", "次回テーマ", 136),
+            ("autodel", "自動削除設定", 96),
+            ("result", "最終結果", 170),
         ]
         for cid, title, width in headers:
             self.tree.heading(cid, text=title)
-            self.tree.column(cid, width=width, anchor=tk.CENTER if cid in ("enabled", "status", "daily", "token", "next_run", "autodel") else tk.W)
+            self.tree.column(cid, width=width, anchor=tk.CENTER if cid in ("enabled", "status", "daily", "token", "next_run", "next_del", "autodel") else tk.W)
 
         yscroll = ttk.Scrollbar(tbl_frame, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=yscroll.set)
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        xscroll = ttk.Scrollbar(tbl_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.tree.grid(row=0, column=0, sticky=tk.NSEW)
+        yscroll.grid(row=0, column=1, sticky=tk.NS)
+        xscroll.grid(row=1, column=0, sticky=tk.EW)
+        tbl_frame.rowconfigure(0, weight=1)
+        tbl_frame.columnconfigure(0, weight=1)
         self.tree.bind("<<TreeviewSelect>>", self._on_select_account)
         paned.add(tbl_frame, weight=2)
 
@@ -326,6 +356,7 @@ class ThreadsApiAiApp:
             foreground="#38bdf8",
             background="#1e293b",
             font=("Meiryo UI", 8, "bold"),
+            wraplength=1120,
         ).pack(anchor=tk.W, pady=(6, 0))
 
         ttk.Label(
@@ -338,7 +369,8 @@ class ThreadsApiAiApp:
         h_bar = ttk.Frame(parent, style="Card.TFrame")
         h_bar.pack(fill=tk.X, pady=(0, 8))
         ttk.Button(h_bar, text="🗑 選択投稿を公式APIで削除", style="Danger.TButton", command=self._on_delete_selected_post).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(h_bar, text="🧹 自動削除条件をチェックして今すぐ削除", command=self._on_run_autodelete_now).pack(side=tk.LEFT)
+        ttk.Button(h_bar, text="🧹 自動削除条件をチェックして今すぐ削除", command=self._on_run_autodelete_now).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(h_bar, text="⏱ 削除待機リセット → 即時削除", style="Warn.TButton", command=self._on_reset_delete_wait).pack(side=tk.LEFT)
 
         cols = ("theme", "text", "media_id", "status", "posted_at", "sched_del", "done_del")
         self.hist_tree = ttk.Treeview(parent, columns=cols, show="headings", selectmode="browse", height=8)
@@ -347,9 +379,9 @@ class ThreadsApiAiApp:
             ("text", "生成されたポスト文章", 280),
             ("media_id", "Threads投稿ID", 130),
             ("status", "状態", 66),
-            ("posted_at", "投稿完了日時", 118),
-            ("sched_del", "削除予定時刻", 118),
-            ("done_del", "削除完了時刻", 118),
+            ("posted_at", "投稿完了日時", 130),
+            ("sched_del", "削除予定時刻", 130),
+            ("done_del", "削除完了時刻", 130),
         ]:
             self.hist_tree.heading(cid, text=title)
             self.hist_tree.column(cid, width=w, anchor=tk.CENTER if cid in ("status", "posted_at", "sched_del", "done_del") else tk.W)
@@ -402,20 +434,52 @@ class ThreadsApiAiApp:
         except Exception:
             pass
 
-    def reload_accounts(self) -> None:
+    def _schedule_ui_tick(self) -> None:
+        try:
+            self._ui_tick_after_id = self.root.after(15000, self._on_ui_tick)
+        except Exception:
+            pass
+
+    def _on_ui_tick(self) -> None:
+        try:
+            self._refresh_table_rows()
+        except Exception:
+            pass
+        self._schedule_ui_tick()
+
+    def reload_accounts(self, log_inherited: bool = False) -> None:
         self.folder_var.set(f"Excelフォルダ: {self.accounts_dir}")
         self.account_items = scan_account_excels(self.accounts_dir)
         self.account_configs.clear()
+        self.account_del_configs.clear()
+
         for acc_id, path in self.account_items:
             try:
                 migrated, mig_msg = migrate_standalone_excel_if_needed(path)
                 if migrated and mig_msg:
                     self.scheduler.log(f"[{acc_id}] {mig_msg}")
-                self.account_configs[acc_id] = load_apiai_config(path, acc_id)
+                cfg = load_apiai_config(path, acc_id)
+                del_cfg = load_auto_delete_config(path)
+                self.account_configs[acc_id] = cfg
+                self.account_del_configs[acc_id] = del_cfg
             except Exception as e:
                 self.scheduler.log(f"[{acc_id}] Excel読込エラー: {e}")
 
         self.scheduler.set_accounts(self.account_items)
+
+        for acc_id, path in self.account_items:
+            cfg = self.account_configs.get(acc_id)
+            del_cfg = self.account_del_configs.get(acc_id)
+            if cfg is None:
+                continue
+            try:
+                inherited_summary = self.scheduler.sync_account_from_excel(acc_id, path, cfg=cfg, del_cfg=del_cfg)
+                if log_inherited and inherited_summary and acc_id not in self._startup_logged_accounts:
+                    self._startup_logged_accounts.add(acc_id)
+                    self.scheduler.log(f"[{acc_id}] 前回状態を引き継ぎました（{inherited_summary}）")
+            except Exception as e:
+                self.scheduler.log(f"[{acc_id}] 状態同期エラー: {e}")
+
         self._refresh_table_rows()
 
         if self.selected_account_id and self.selected_account_id in self.account_configs:
@@ -429,34 +493,50 @@ class ThreadsApiAiApp:
 
     def _refresh_table_rows(self) -> None:
         prev_sel = self.selected_account_id
-        for item in self.tree.get_children():
-            self.tree.delete(item)
+        current_ids = [acc_id for acc_id, _ in self.account_items if acc_id in self.account_configs]
+        existing_ids = list(self.tree.get_children())
 
+        # アカウント構成が変わった場合のみ再構築、同じならインプレース更新（チラつき・選択解除を防止）
+        if existing_ids != current_ids:
+            for item in existing_ids:
+                self.tree.delete(item)
+
+        now = datetime.now()
         for acc_id, path in self.account_items:
             cfg = self.account_configs.get(acc_id)
             if cfg is None:
                 continue
             st = self.scheduler.get_state(acc_id)
-            del_cfg = load_auto_delete_config(path)
+            del_cfg = self.account_del_configs.get(acc_id) or load_auto_delete_config(path)
             today_cnt = self.scheduler.get_today_post_count(acc_id, cfg)
             daily_str = f"{today_cnt}/{cfg.daily_post_limit}件" if cfg.daily_post_limit > 0 else f"{today_cnt}件"
-            next_str = st.next_run_at.strftime("%H:%M:%S") if st.next_run_at else "-"
+            next_post_str = self.scheduler.get_next_post_summary(acc_id, now=now)
+            next_del_str, _ = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg, now=now)
+            next_theme_str = self.scheduler.get_next_theme_summary(acc_id, cfg)
+            if len(next_theme_str) > 22:
+                next_theme_str = next_theme_str[:21] + "…"
+
             vals = (
                 acc_id,
                 "有効" if cfg.enabled else "無効",
                 st.status,
                 daily_str,
                 "設定済" if cfg.access_token else "未設定",
-                cfg.ai_engine[:24],
-                f"{cfg.schedule_time} / {cfg.interval_text}",
-                next_str,
+                cfg.ai_engine[:20],
+                next_post_str,
+                next_del_str,
+                next_theme_str,
                 format_auto_delete_badge(del_cfg),
                 st.last_result,
             )
-            self.tree.insert("", tk.END, iid=acc_id, values=vals)
+            if self.tree.exists(acc_id):
+                self.tree.item(acc_id, values=vals)
+            else:
+                self.tree.insert("", tk.END, iid=acc_id, values=vals)
 
         if prev_sel and self.tree.exists(prev_sel):
-            self.tree.selection_set(prev_sel)
+            if self.tree.selection() != (prev_sel,):
+                self.tree.selection_set(prev_sel)
             self._update_detail_status_line(prev_sel)
 
         if self.scheduler.is_running:
@@ -473,11 +553,20 @@ class ThreadsApiAiApp:
         if not cfg:
             self.detail_status_var.set("")
             return
+        del_cfg = self.account_del_configs.get(acc_id)
         today_cnt = self.scheduler.get_today_post_count(acc_id, cfg)
-        cap_s = f"{today_cnt}/{cfg.daily_post_limit}件" if cfg.daily_post_limit > 0 else f"{today_cnt}件（上限なし）"
+        cap_s = f"{today_cnt}/{cfg.daily_post_limit}件" if cfg.daily_post_limit > 0 else f"{today_cnt}件(上限なし)"
+        next_post_s = self.scheduler.get_next_post_summary(acc_id)
+        next_del_s, del_cnt = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg)
+        next_theme_s = self.scheduler.get_next_theme_summary(acc_id, cfg)
+        if len(next_theme_s) > 36:
+            next_theme_s = next_theme_s[:35] + "…"
         tok_s = self.scheduler.get_token_refresh_summary(acc_id, cfg)
         win_s = "ON" if cfg.use_ai_window else "OFF"
-        self.detail_status_var.set(f"本日の投稿数: {cap_s}   ｜   AIウィンドウ: {win_s}   ｜   失敗時リトライ: {cfg.ai_retry_count}回   ｜   {tok_s}")
+        self.detail_status_var.set(
+            f"本日: {cap_s}  ｜  次回投稿: {next_post_s}  ｜  削除待機({del_cnt}件): {next_del_s}  ｜  次回テーマ: {next_theme_s}\n"
+            f"AIウィンドウ: {win_s}  ｜  失敗時リトライ: {cfg.ai_retry_count}回  ｜  {tok_s}"
+        )
 
     def _on_select_account(self, _event=None) -> None:
         sel = self.tree.selection()
@@ -510,9 +599,10 @@ class ThreadsApiAiApp:
         self.vars["token_refresh_days"].set(str(cfg.token_refresh_days))
         self._update_detail_status_line(acc_id)
 
+        merged_rows = self.scheduler.get_merged_history_rows(acc_id, cfg)
         for item in self.hist_tree.get_children():
             self.hist_tree.delete(item)
-        for idx, h in enumerate(reversed(cfg.history_rows)):
+        for idx, h in enumerate(reversed(merged_rows)):
             self.hist_tree.insert(
                 "",
                 tk.END,
@@ -549,7 +639,8 @@ class ThreadsApiAiApp:
         if folder:
             self.accounts_dir = folder
             self._save_dir(folder)
-            self.reload_accounts()
+            self._startup_logged_accounts.clear()
+            self.reload_accounts(log_inherited=True)
             self.scheduler.log(f"参照フォルダを変更しました: {folder}")
 
     def _on_new_account(self) -> None:
@@ -727,6 +818,109 @@ class ThreadsApiAiApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_reset_post_wait(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        cfg = self.account_configs.get(acc_id)
+        theme_s = self.scheduler.get_next_theme_summary(acc_id, cfg) if cfg else "-"
+        if not messagebox.askyesno(
+            "ポスト待機リセット（即時投稿）",
+            f"アカウント「{acc_id}」のポスト待機時間をリセットし、今すぐ1件投稿を実行しますか？\n\n次回テーマ: {theme_s}\n※完了後、新しいポスト間隔で次回予定が再計算されます。",
+        ):
+            return
+
+        def worker():
+            ok, msg = self.scheduler.reset_post_wait_and_execute(acc_id, path, bypass_daily_limit=True)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("即時投稿完了", msg) if ok else messagebox.showerror("即時投稿失敗", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_reset_delete_wait(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        del_cfg = self.account_del_configs.get(acc_id)
+        _, pending_cnt = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg)
+        if pending_cnt == 0:
+            messagebox.showinfo("削除対象なし", f"アカウント「{acc_id}」に削除待機中の投稿はありません。")
+            return
+        note = ""
+        if del_cfg and not del_cfg.enabled:
+            note = "\n（※Excelの自動削除設定はOFFですが、リセット操作により即時削除します）"
+        if not messagebox.askyesno(
+            "削除待機リセット（即時削除）",
+            f"アカウント「{acc_id}」の削除待機時間をリセットし、削除待機中の投稿 {pending_cnt} 件を今すぐThreads公式APIから削除しますか？{note}",
+        ):
+            return
+
+        def worker():
+            cnt, msg = self.scheduler.reset_delete_wait_and_execute(acc_id, path, ignore_disabled=True)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("即時削除完了", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_reset_both_waits(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        cfg = self.account_configs.get(acc_id)
+        del_cfg = self.account_del_configs.get(acc_id)
+        _, pending_cnt = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg)
+        theme_s = self.scheduler.get_next_theme_summary(acc_id, cfg) if cfg else "-"
+        if not messagebox.askyesno(
+            "待機時間すべてリセット（即時削除 & 即時投稿）",
+            f"アカウント「{acc_id}」の削除待機・ポスト待機を両方リセットして即時実行しますか？\n\n"
+            f"1. 既存の削除待機ポスト ({pending_cnt}件) を即時削除\n"
+            f"2. 次回テーマ（{theme_s}）で即時投稿を実行\n"
+            f"※先に既存ポストを削除してから新規投稿するため、新しい投稿は消えません。",
+        ):
+            return
+
+        def worker():
+            ok, msg = self.scheduler.reset_all_waits_and_execute(acc_id, path, ignore_disabled_delete=True, bypass_daily_limit=True)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("待機リセット即時実行完了", msg) if ok else messagebox.showwarning("待機リセット実行結果", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_reset_all_accounts_waits(self) -> None:
+        targets = [
+            (acc_id, path)
+            for acc_id, path in self.account_items
+            if (acc_id in self.account_configs)
+            and self.account_configs[acc_id].enabled
+            and bool(self.account_configs[acc_id].access_token)
+        ]
+        if not targets:
+            messagebox.showinfo("対象アカウントなし", "有効かつAPIトークン設定済みのアカウントがありません。")
+            return
+        names = ", ".join(acc_id for acc_id, _ in targets)
+        if not messagebox.askyesno(
+            "全有効アカウント待機リセット",
+            f"有効な全 {len(targets)} アカウント（{names}）の削除待機・ポスト待機をリセットし、\n"
+            f"順番に「即時削除 → 即時投稿」を実行しますか？",
+        ):
+            return
+
+        def worker():
+            lines: List[str] = []
+            for acc_id, path in targets:
+                ok, summary = self.scheduler.reset_all_waits_and_execute(
+                    acc_id,
+                    path,
+                    ignore_disabled_delete=True,
+                    bypass_daily_limit=True,
+                )
+                first_line = summary.replace("\n", " / ")[:120]
+                lines.append(f"[{acc_id}] {'OK' if ok else '要確認'}: {first_line}")
+            result_text = "\n".join(lines)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("全アカウント待機リセット完了", result_text)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _on_delete_selected_post(self) -> None:
         pair = self._get_selected_pair()
         if not pair:
@@ -749,7 +943,8 @@ class ThreadsApiAiApp:
         def worker():
             ok, err = ThreadsApiClient.delete_post(tok, media_id)
             if ok:
-                done_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+                done_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self.scheduler.mark_post_deleted_state(acc_id, media_id)
                 mark_apiai_history_deleted(path, media_id, deleted_at=done_at)
                 self.scheduler.log(f"[{acc_id}] 公式APIで削除完了: ID={media_id} ({done_at})")
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("削除完了", f"投稿 (ID: {media_id}) を削除しました。")))
@@ -773,9 +968,16 @@ class ThreadsApiAiApp:
 
     def _on_close(self) -> None:
         if self.scheduler.is_running:
-            if not messagebox.askyesno("終了確認", "自動監視が実行中です。停止してアプリを終了しますか？"):
+            if not messagebox.askyesno("終了確認", "自動監視が実行中です。現在の待機時間・削除対象・テーマを保存してアプリを終了しますか？"):
                 return
             self.scheduler.stop()
+        else:
+            self.scheduler._save_rotation_file()
+        if self._ui_tick_after_id:
+            try:
+                self.root.after_cancel(self._ui_tick_after_id)
+            except Exception:
+                pass
         self.root.destroy()
 
 

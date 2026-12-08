@@ -1112,6 +1112,48 @@ def mark_apiai_history_deleted(excel_path: str, media_id: str, deleted_at: str =
         wb.close()
 
 
+def update_apiai_history_scheduled_delete(
+    excel_path: str,
+    updates_by_media_id: Dict[str, str],
+) -> Tuple[bool, str]:
+    """ログシートの『削除予定時刻』(7列目)を指定 media_id ごとに更新保存する"""
+    if not HAS_OPENPYXL or not os.path.isfile(excel_path):
+        return False, "Excelファイルが利用できません"
+    clean_map = {str(k).strip(): str(v).strip() for k, v in (updates_by_media_id or {}).items() if str(k).strip()}
+    if not clean_map:
+        return False, ""
+    wb = openpyxl.load_workbook(excel_path)
+    try:
+        ws_log, _ = _ensure_5sheet_structure_and_migrate(wb)
+        updated = False
+        for r in range(2, ws_log.max_row + 1):
+            st_val = _norm(ws_log.cell(row=r, column=5).value)
+            if "削除済" in st_val:
+                continue
+            c4 = _norm(ws_log.cell(row=r, column=4).value)
+            mid = c4.split(" ", 1)[0].split("(", 1)[0].strip()
+            new_sched = clean_map.get(mid)
+            if new_sched is None:
+                for k, v in clean_map.items():
+                    if k and (c4 == k or c4.startswith(k + " ") or c4.startswith(k + "(")):
+                        new_sched = v
+                        break
+            if new_sched is not None:
+                cs = ws_log.cell(row=r, column=7, value=new_sched)
+                cs.alignment = Alignment(horizontal="center", vertical="center")
+                cs.font = Font(name="Meiryo UI", size=9, color="1F2937")
+                updated = True
+        if updated:
+            wb.save(excel_path)
+        return updated, ""
+    except PermissionError:
+        return False, "Excelが開かれているため削除予定時刻を更新できませんでした"
+    except Exception as e:
+        return False, str(e)
+    finally:
+        wb.close()
+
+
 def load_active_ng_phrases(excel_path: str) -> List[str]:
     if not HAS_OPENPYXL or not os.path.isfile(excel_path):
         return []
