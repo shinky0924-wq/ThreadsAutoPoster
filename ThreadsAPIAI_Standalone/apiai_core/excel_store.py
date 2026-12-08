@@ -925,6 +925,8 @@ def save_apiai_fields(excel_path: str, updates: Dict[str, object]) -> Tuple[bool
                     continue
                 if k in updates:
                     ws[coord].value = str(updates[k] if updates[k] is not None else "")
+                    if k == "user_id":
+                        ws[coord].number_format = "@"
             if "enabled" in updates:
                 is_on = bool(updates["enabled"])
                 ws["D2"].value = "有効" if is_on else "無効"
@@ -1100,6 +1102,42 @@ def mark_apiai_history_deleted(excel_path: str, media_id: str, deleted_at: str =
                 cd = ws_log.cell(row=r, column=8, value=done_stamp)
                 cd.alignment = Alignment(horizontal="center", vertical="center")
                 cd.font = Font(name="Meiryo UI", size=9, color="475569")
+                updated = True
+        if updated:
+            wb.save(excel_path)
+        return updated, "" if updated else "対象の投稿IDがログシートに見つかりませんでした"
+    except PermissionError:
+        return False, "Excelが開かれているため状態を更新できませんでした"
+    except Exception as e:
+        return False, str(e)
+    finally:
+        wb.close()
+
+
+def mark_apiai_history_delete_skipped(
+    excel_path: str,
+    media_id: str,
+    status_label: str = "削除不可(権限)",
+    note: str = "",
+) -> Tuple[bool, str]:
+    """権限不足・別アカウント・不在等で自動削除できない投稿のステータスを更新し無限再試行を防止する"""
+    if not HAS_OPENPYXL or not os.path.isfile(excel_path):
+        return False, "Excelファイルが利用できません"
+    wb = openpyxl.load_workbook(excel_path)
+    try:
+        ws_log, _ = _ensure_5sheet_structure_and_migrate(wb)
+        updated = False
+        target_mid = str(media_id).strip()
+        for r in range(2, ws_log.max_row + 1):
+            c4 = _norm(ws_log.cell(row=r, column=4).value)
+            if target_mid and (c4 == target_mid or c4.startswith(target_mid + " ") or c4.startswith(target_mid + "(") or target_mid in c4):
+                c = ws_log.cell(row=r, column=5, value=status_label)
+                c.fill = PatternFill("solid", fgColor="FEF3C7")
+                c.font = Font(name="Meiryo UI", size=9, bold=True, color="92400E")
+                if note:
+                    cd = ws_log.cell(row=r, column=8, value=note)
+                    cd.alignment = Alignment(horizontal="center", vertical="center")
+                    cd.font = Font(name="Meiryo UI", size=9, color="92400E")
                 updated = True
         if updated:
             wb.save(excel_path)

@@ -28,6 +28,7 @@ from .excel_store import (
     load_active_ng_phrases,
     load_apiai_config,
     load_auto_delete_config,
+    mark_apiai_history_delete_skipped,
     mark_apiai_history_deleted,
     save_apiai_fields,
     update_apiai_history_scheduled_delete,
@@ -38,7 +39,7 @@ from .http_ai_generator import (
     list_theme_items,
     pick_selected_theme,
 )
-from .threads_api import ThreadsApiClient
+from .threads_api import ThreadsApiClient, classify_meta_api_error
 
 
 WEEKDAY_MAP = {"月": 0, "火": 1, "水": 2, "木": 3, "金": 4, "土": 5, "日": 6}
@@ -187,6 +188,19 @@ def evaluate_token_refresh_status(
     }
 
 
+def _classify_delete_error(err: str) -> Tuple[bool, str]:
+    """
+    Threads DELETE API のエラーが永続的（再試行しても解決しない）かどうかを判定する。
+    Returns: (is_permanent, status_label)
+    """
+    low = str(err or "").lower()
+    if any(k in low for k in ("[code=10]", "[code=10/", "[code=200]", "[code=200/", "does not have permission", "missing permissions", "permission")):
+        return True, "削除不可(権限)"
+    if any(k in low for k in ("[code=100/33]", "does not exist", "cannot be loaded", "not found", "already deleted", "unsupported delete")):
+        return True, "削除不可(不在/済)"
+    return False, ""
+
+
 def _normalize_pending_delete_entry(raw: Any) -> Optional[Dict[str, str]]:
     if not isinstance(raw, dict):
         return None
@@ -201,6 +215,10 @@ def _normalize_pending_delete_entry(raw: Any) -> Optional[Dict[str, str]]:
         "text": str(raw.get("text") or "").strip()[:500],
         "permalink": str(raw.get("permalink") or "").strip(),
         "force_now": "1" if str(raw.get("force_now") or "").strip() == "1" else "",
+        "fail_count": str(raw.get("fail_count") or "0").strip(),
+        "retry_after": str(raw.get("retry_after") or "").strip(),
+        "excel_pending_write": "1" if str(raw.get("excel_pending_write") or "").strip() == "1" else "",
+        "engine_name": str(raw.get("engine_name") or "").strip(),
     }
 
 
@@ -217,6 +235,7 @@ class AccountRuntimeState:
     next_theme: str = ""
     pending_deletes: List[Dict[str, str]] = field(default_factory=list)
     deleted_media_ids: List[str] = field(default_factory=list)
+    skipped_deletes: Dict[str, str] = field(default_factory=dict)
     state_initialized: bool = False
     today_date: str = ""
     today_post_count: int = 0
@@ -225,6 +244,12 @@ class AccountRuntimeState:
     token_fingerprint: str = ""
     last_token_check: Optional[datetime] = None
     last_delete_check: Optional[datetime] = None
+    safety_paused_until: Optional[datetime] = None
+    safety_pause_reason: str = ""
+    safety_pause_category: str = ""
+    consecutive_api_failures: int = 0
+    last_failed_publish_sig: str = ""
+    token_refresh_fail_count: int = 0
     is_busy: bool = False
 
 
@@ -273,6 +298,12 @@ class ApiAiSchedulerEngine:
                             deleted_ids: List[str] = []
                             if isinstance(raw_deleted, list):
                                 deleted_ids = [str(x).strip() for x in raw_deleted if str(x).strip()][-500:]
+                            raw_skipped = v.get("skipped_deletes")
+                            skipped_map: Dict[str, str] = {}
+                            if isinstance(raw_skipped, dict):
+                                for sk, sv in list(raw_skipped.items())[-500:]:
+                                    if str(sk).strip():
+                                        skipped_map[str(sk).strip()] = str(sv or "削除不可(権限)").strip()
                             out[str(k)] = {
                                 "rotation_index": max(0, int(v.get("rotation_index", 0))),
                                 "post_count": max(0, int(v.get("post_count", 0))),
@@ -287,6 +318,13 @@ class ApiAiSchedulerEngine:
                                 "next_theme": str(v.get("next_theme") or ""),
                                 "pending_deletes": pending_list,
                                 "deleted_media_ids": deleted_ids,
+                                "skipped_deletes": skipped_map,
+                                "safety_paused_until": str(v.get("safety_paused_until") or ""),
+                                "safety_pause_reason": str(v.get("safety_pause_reason") or ""),
+                                "safety_pause_category": str(v.get("safety_pause_category") or ""),
+                                "consecutive_api_failures": max(0, int(v.get("consecutive_api_failures", 0))),
+                                "last_failed_publish_sig": str(v.get("last_failed_publish_sig") or ""),
+                                "token_refresh_fail_count": max(0, int(v.get("token_refresh_fail_count", 0))),
                             }
                         elif isinstance(v, int):
                             out[str(k)] = {
@@ -303,6 +341,13 @@ class ApiAiSchedulerEngine:
                                 "next_theme": "",
                                 "pending_deletes": [],
                                 "deleted_media_ids": [],
+                                "skipped_deletes": {},
+                                "safety_paused_until": "",
+                                "safety_pause_reason": "",
+                                "safety_pause_category": "",
+                                "consecutive_api_failures": 0,
+                                "last_failed_publish_sig": "",
+                                "token_refresh_fail_count": 0,
                             }
                     return out
         except Exception:
@@ -314,6 +359,7 @@ class ApiAiSchedulerEngine:
             with self._lock:
                 data: Dict[str, Dict[str, Any]] = dict(self._persisted_rotations)
                 for acc_id, st in self._states.items():
+                    skipped_items = list((st.skipped_deletes or {}).items())[-500:]
                     data[acc_id] = {
                         "rotation_index": int(st.rotation_index),
                         "post_count": int(st.post_count),
@@ -335,11 +381,22 @@ class ApiAiSchedulerEngine:
                                 "text": str(p.get("text") or "")[:500],
                                 "permalink": str(p.get("permalink") or ""),
                                 "force_now": "1" if p.get("force_now") == "1" else "",
+                                "fail_count": str(p.get("fail_count") or "0"),
+                                "retry_after": str(p.get("retry_after") or ""),
+                                "excel_pending_write": "1" if p.get("excel_pending_write") == "1" else "",
+                                "engine_name": str(p.get("engine_name") or ""),
                             }
                             for p in (st.pending_deletes or [])
                             if str(p.get("media_id") or "").strip()
                         ],
                         "deleted_media_ids": list(st.deleted_media_ids[-500:]),
+                        "skipped_deletes": {str(k): str(v) for k, v in skipped_items},
+                        "safety_paused_until": _fmt_dt(st.safety_paused_until),
+                        "safety_pause_reason": str(st.safety_pause_reason or ""),
+                        "safety_pause_category": str(st.safety_pause_category or ""),
+                        "consecutive_api_failures": int(st.consecutive_api_failures),
+                        "last_failed_publish_sig": str(st.last_failed_publish_sig or ""),
+                        "token_refresh_fail_count": int(st.token_refresh_fail_count),
                     }
                 self._persisted_rotations = data
                 parent_dir = os.path.dirname(self._state_file)
@@ -499,6 +556,8 @@ class ApiAiSchedulerEngine:
         saved = self._persisted_rotations.get(account_id, {})
         pending_copy = [dict(p) for p in saved.get("pending_deletes", []) if isinstance(p, dict) and p.get("media_id")]
         deleted_copy = [str(x) for x in saved.get("deleted_media_ids", []) if str(x).strip()][-500:]
+        raw_skipped = saved.get("skipped_deletes")
+        skipped_copy = {str(k): str(v) for k, v in raw_skipped.items()} if isinstance(raw_skipped, dict) else {}
         return AccountRuntimeState(
             account_id=account_id,
             next_run_at=_parse_dt(str(saved.get("next_run_at") or "")),
@@ -510,11 +569,18 @@ class ApiAiSchedulerEngine:
             next_theme=str(saved.get("next_theme") or ""),
             pending_deletes=pending_copy,
             deleted_media_ids=deleted_copy,
+            skipped_deletes=skipped_copy,
             state_initialized=has_saved,
             today_date=str(saved.get("today_date") or ""),
             today_post_count=int(saved.get("today_post_count", 0)),
             last_token_refresh_at=str(saved.get("last_token_refresh_at") or ""),
             token_fingerprint=str(saved.get("token_fingerprint") or ""),
+            safety_paused_until=_parse_dt(str(saved.get("safety_paused_until") or "")),
+            safety_pause_reason=str(saved.get("safety_pause_reason") or ""),
+            safety_pause_category=str(saved.get("safety_pause_category") or ""),
+            consecutive_api_failures=int(saved.get("consecutive_api_failures", 0)),
+            last_failed_publish_sig=str(saved.get("last_failed_publish_sig") or ""),
+            token_refresh_fail_count=int(saved.get("token_refresh_fail_count", 0)),
         )
 
     def set_accounts(self, accounts: List[Tuple[str, str]]) -> None:
@@ -587,6 +653,7 @@ class ApiAiSchedulerEngine:
         changed = False
         excel_sched_backfill: Dict[str, str] = {}
         excel_deleted_catchup: List[str] = []
+        excel_history_catchup: List[Dict[str, str]] = []
 
         with self._lock:
             # 1. テーマ・ローテーション状態の引き継ぎ・整合
@@ -629,32 +696,64 @@ class ApiAiSchedulerEngine:
                     st.next_theme = ""
                     changed = True
 
-            # 2. 削除済みIDセットを統合（JSON + Excel）
+            # 2. 削除済み・削除不可スキップ済みIDセットを統合（JSON + Excel）
             deleted_set = set(st.deleted_media_ids)
+            skipped_set = set(st.skipped_deletes.keys())
             for row in acc_cfg.history_rows:
                 mid = str(row.get("media_id") or "").strip()
                 if not mid:
                     continue
-                if "削除済" in str(row.get("status") or ""):
+                row_st = str(row.get("status") or "")
+                if "削除済" in row_st:
                     if mid not in deleted_set:
                         deleted_set.add(mid)
                         st.deleted_media_ids.append(mid)
+                        changed = True
+                elif "削除不可" in row_st or "削除失敗" in row_st:
+                    if mid not in skipped_set:
+                        skipped_set.add(mid)
+                        st.skipped_deletes[mid] = row_st
                         changed = True
                 elif mid in deleted_set:
                     excel_deleted_catchup.append(mid)
 
             # 3. 削除待機ポスト(pending_deletes)を JSON + Excel から統合
+            # Excel『ログ』シートから手動削除された行やステータス変更済の行は待機リストからも除外する
+            excel_all_ids = {
+                str(r.get("media_id") or "").strip()
+                for r in acc_cfg.history_rows
+                if str(r.get("media_id") or "").strip()
+            }
+            excel_active_ids = {
+                str(r.get("media_id") or "").strip()
+                for r in acc_cfg.history_rows
+                if str(r.get("media_id") or "").strip() and str(r.get("status") or "").strip() == "投稿済"
+            }
+
             merged: Dict[str, Dict[str, str]] = {}
             for item in st.pending_deletes:
                 mid = str(item.get("media_id") or "").strip()
-                if not mid or mid in deleted_set:
+                if not mid or mid in deleted_set or mid in skipped_set:
                     changed = True
                     continue
-                merged[mid] = dict(item)
+                if mid not in excel_active_ids:
+                    if item.get("excel_pending_write") == "1" and mid not in excel_all_ids:
+                        # Excelロック中に投稿して未書込だった分だけ保持し、後段で追記を再試行する
+                        merged[mid] = dict(item)
+                        excel_history_catchup.append(dict(item))
+                        continue
+                    # Excel『ログ』シートから手動削除済・または投稿済以外へ変更済のため除外
+                    changed = True
+                    continue
+                entry_copy = dict(item)
+                if entry_copy.get("excel_pending_write") == "1":
+                    entry_copy["excel_pending_write"] = ""
+                    changed = True
+                merged[mid] = entry_copy
 
             for row in acc_cfg.history_rows:
                 mid = str(row.get("media_id") or "").strip()
-                if not mid or mid in deleted_set:
+                if not mid or mid in deleted_set or mid in skipped_set:
                     continue
                 if str(row.get("status") or "").strip() != "投稿済":
                     continue
@@ -670,6 +769,10 @@ class ApiAiSchedulerEngine:
                         "text": str(row.get("text") or "").strip()[:500],
                         "permalink": str(row.get("permalink") or "").strip(),
                         "force_now": "",
+                        "fail_count": "0",
+                        "retry_after": "",
+                        "excel_pending_write": "",
+                        "engine_name": "",
                     }
                     changed = True
                 else:
@@ -747,6 +850,32 @@ class ApiAiSchedulerEngine:
                 self._save_rotation_file()
 
         # Excel側の追従更新（ロック中でも失敗を無視して安全続行）
+        if excel_history_catchup:
+            flushed_ids: List[str] = []
+            for item in excel_history_catchup:
+                try:
+                    ok_c, _ = append_apiai_history(
+                        excel_path,
+                        posted_at=item.get("posted_at", ""),
+                        media_id=item.get("media_id", ""),
+                        text=item.get("text", ""),
+                        status="投稿済",
+                        permalink=item.get("permalink", ""),
+                        selected_theme=item.get("selected_theme", ""),
+                        engine_name=item.get("engine_name", ""),
+                        scheduled_delete_at=item.get("scheduled_delete_at", ""),
+                        deleted_at="",
+                    )
+                    if ok_c:
+                        flushed_ids.append(str(item.get("media_id") or ""))
+                except Exception:
+                    pass
+            if flushed_ids:
+                with self._lock:
+                    for p in st.pending_deletes:
+                        if str(p.get("media_id") or "") in flushed_ids:
+                            p["excel_pending_write"] = ""
+                    self._save_rotation_file()
         for mid in excel_deleted_catchup:
             try:
                 mark_apiai_history_deleted(excel_path, mid)
@@ -774,6 +903,7 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         with self._lock:
             deleted_set = set(st.deleted_media_ids)
+            skipped_map = dict(st.skipped_deletes)
             pending_map = {str(p.get("media_id") or ""): dict(p) for p in st.pending_deletes if p.get("media_id")}
 
         rows: List[Dict[str, str]] = []
@@ -785,6 +915,8 @@ class ApiAiSchedulerEngine:
                 seen_ids.add(mid)
                 if mid in deleted_set and "削除済" not in str(row_copy.get("status") or ""):
                     row_copy["status"] = "削除済"
+                elif mid in skipped_map and str(row_copy.get("status") or "") == "投稿済":
+                    row_copy["status"] = skipped_map[mid]
                 elif mid in pending_map:
                     p_sched = pending_map[mid].get("scheduled_delete_at", "")
                     if p_sched:
@@ -793,7 +925,7 @@ class ApiAiSchedulerEngine:
 
         # Excelロック等でまだExcelに書けていない pending_deletes を末尾に追加表示
         for mid, p in pending_map.items():
-            if mid not in seen_ids and mid not in deleted_set:
+            if mid not in seen_ids and mid not in deleted_set and p.get("excel_pending_write") == "1":
                 rows.append({
                     "row": "",
                     "selected_theme": p.get("selected_theme", ""),
@@ -808,11 +940,129 @@ class ApiAiSchedulerEngine:
                 })
         return rows
 
+    def is_safety_paused(self, account_id: str, now: Optional[datetime] = None) -> bool:
+        st = self.get_state(account_id)
+        cur = now or datetime.now()
+        return st.safety_paused_until is not None and cur < st.safety_paused_until
+
+    def get_safety_pause_summary(self, account_id: str, now: Optional[datetime] = None) -> str:
+        st = self.get_state(account_id)
+        cur = now or datetime.now()
+        if st.safety_paused_until is None or cur >= st.safety_paused_until:
+            return ""
+        rem = (st.safety_paused_until - cur).total_seconds()
+        return f"安全停止({format_remaining_ja(rem)})"
+
+    def trigger_safety_pause(
+        self,
+        account_id: str,
+        category: str,
+        reason: str,
+        cooldown_hours: int = 6,
+        label: str = "",
+    ) -> None:
+        st = self.get_state(account_id)
+        now = datetime.now()
+        hrs = max(1, int(cooldown_hours))
+        until_dt = now + timedelta(hours=hrs)
+        short_lbl = label or "安全停止(制限検知)"
+        with self._lock:
+            st.safety_paused_until = until_dt
+            st.safety_pause_category = str(category or "block")
+            st.safety_pause_reason = str(reason or "").strip()[:300]
+            st.status = self.get_safety_pause_summary(account_id, now=now) or short_lbl
+            st.last_result = f"🛡 {short_lbl}: {st.safety_pause_reason[:90]}"
+            self._save_rotation_file()
+        self.log(
+            f"[{account_id}] 🛡 {short_lbl} — 自動で安全停止＆クールダウンに入りました"
+            f"（{hrs}時間 / 解除予定: {until_dt.strftime('%m/%d %H:%M')}）: {st.safety_pause_reason}"
+        )
+        self._notify()
+
+    def clear_safety_pause(self, account_id: str, manual: bool = True, note: str = "") -> bool:
+        st = self.get_state(account_id)
+        was_paused = st.safety_paused_until is not None or bool(st.safety_pause_reason)
+        with self._lock:
+            st.safety_paused_until = None
+            st.safety_pause_reason = ""
+            st.safety_pause_category = ""
+            st.consecutive_api_failures = 0
+            st.last_failed_publish_sig = ""
+            st.token_refresh_fail_count = 0
+            if st.status.startswith("安全停止"):
+                st.status = "監視中" if self._running else "待機中"
+            self._save_rotation_file()
+        if was_paused:
+            suffix = f"（{note}）" if note else ""
+            if manual:
+                self.log(f"[{account_id}] 🛡 安全停止クールダウンを手動解除しました{suffix}")
+            else:
+                self.log(f"[{account_id}] 🛡 安全停止クールダウンを解除しました{suffix}")
+            self._notify()
+        return was_paused
+
+    def handle_api_error_for_account(
+        self,
+        account_id: str,
+        err_msg: str,
+        context: str = "publish",
+    ) -> Dict[str, Any]:
+        """
+        Threads API エラーを解析し、制限・ブロック・認証系なら即座に安全停止＆クールダウンを発動する。
+        また投稿系で再試行上限(1回やり直し後の計2回連続失敗)に達した場合も自動クールダウンする。
+        """
+        info = dict(classify_meta_api_error(err_msg))
+        info["paused"] = False
+        st = self.get_state(account_id)
+
+        if info["trigger_safety_stop"]:
+            self.trigger_safety_pause(
+                account_id,
+                category=info["category"],
+                reason=err_msg,
+                cooldown_hours=int(info.get("cooldown_hours") or 6),
+                label=str(info.get("short_label") or "安全停止"),
+            )
+            info["paused"] = True
+            return info
+
+        if context == "publish" and info["category"] == "permission":
+            self.trigger_safety_pause(
+                account_id,
+                category="permission",
+                reason=err_msg,
+                cooldown_hours=12,
+                label="安全停止(投稿権限)",
+            )
+            info["paused"] = True
+            return info
+
+        if context == "publish":
+            with self._lock:
+                st.consecutive_api_failures += 1
+                fails = st.consecutive_api_failures
+                self._save_rotation_file()
+            if fails >= 2:
+                self.trigger_safety_pause(
+                    account_id,
+                    category="retry_limit",
+                    reason=f"API連続失敗({fails}回・やり直し上限1回到達): {err_msg}",
+                    cooldown_hours=6,
+                    label="安全停止(再試行上限)",
+                )
+                info["paused"] = True
+                return info
+
+        return info
+
     def get_next_post_summary(self, account_id: str, now: Optional[datetime] = None) -> str:
         st = self.get_state(account_id)
+        cur = now or datetime.now()
+        if st.safety_paused_until is not None and cur < st.safety_paused_until:
+            return f"🛡 {st.safety_paused_until.strftime('%m/%d %H:%M')}解除"
         if st.next_run_at is None:
             return "-"
-        return format_target_dt_short(st.next_run_at, now=now)
+        return format_target_dt_short(st.next_run_at, now=cur)
 
     def get_next_delete_summary(
         self,
@@ -837,20 +1087,28 @@ class ApiAiSchedulerEngine:
                 return f"日時指定 ({cnt}件)", cnt
 
         earliest_dt: Optional[datetime] = None
-        has_force_now = False
+        due_cnt = 0
         for p in pending:
+            retry_dt = _parse_dt(p.get("retry_after", ""))
+            if retry_dt is not None and retry_dt > cur:
+                if earliest_dt is None or retry_dt < earliest_dt:
+                    earliest_dt = retry_dt
+                continue
             if p.get("force_now") == "1":
-                has_force_now = True
-                break
+                due_cnt += 1
+                continue
             dt = _parse_dt(p.get("scheduled_delete_at", ""))
-            if dt is not None and (earliest_dt is None or dt < earliest_dt):
-                earliest_dt = dt
+            if dt is not None:
+                if dt <= cur:
+                    due_cnt += 1
+                elif earliest_dt is None or dt < earliest_dt:
+                    earliest_dt = dt
 
-        if has_force_now:
-            return f"即時削除待ち ({cnt}件)", cnt
-        if earliest_dt is not None:
-            if earliest_dt <= cur:
+        if due_cnt > 0:
+            if due_cnt == cnt:
                 return f"即時削除待ち ({cnt}件)", cnt
+            return f"即時削除待ち {due_cnt}件 / 全{cnt}件", cnt
+        if earliest_dt is not None:
             return f"{format_target_dt_short(earliest_dt, cur)} / {cnt}件", cnt
         return f"対象{cnt}件", cnt
 
@@ -944,6 +1202,12 @@ class ApiAiSchedulerEngine:
                 st.last_token_refresh_at = info["effective_last_at"].strftime(DT_FMT)
                 self._save_rotation_file()
 
+        if not force and self.is_safety_paused(account_id, now=now):
+            return False, "安全停止クールダウン中のため延長を見送りました"
+
+        if not force and st.token_refresh_fail_count >= 2:
+            return False, "トークン延長は再試行上限(1回)に達したため一時停止中"
+
         if not force and (not info["enabled"] or not info["due"]):
             return False, "延長対象外"
 
@@ -957,13 +1221,24 @@ class ApiAiSchedulerEngine:
             if not ok_s:
                 self.log(f"[{account_id}] トークン自動延長後のExcel保存警告: {s_err}")
             self.record_token_refreshed(account_id, new_tok, when=now)
-            st.last_result = f"トークン自動延長済 ({now.strftime('%m/%d %H:%M')})"
-            self._save_rotation_file()
+            with self._lock:
+                st.token_refresh_fail_count = 0
+                st.consecutive_api_failures = 0
+                st.last_result = f"トークン自動延長済 ({now.strftime('%m/%d %H:%M')})"
+                self._save_rotation_file()
             self.log(f"[{account_id}] 長期トークンを自動延長しました（有効期間 約{days}日 / 次回: {acc_cfg.token_refresh_days}日後）")
             self._notify()
             return True, f"延長完了 (約{days}日)"
 
-        self.log(f"[{account_id}] 長期トークン自動延長失敗: {err}")
+        with self._lock:
+            st.token_refresh_fail_count += 1
+            rf_fails = st.token_refresh_fail_count
+            self._save_rotation_file()
+        err_info = self.handle_api_error_for_account(account_id, err, context="token_refresh")
+        if not err_info.get("paused") and rf_fails >= 2:
+            self.log(f"[{account_id}] 長期トークン自動延長失敗（やり直し上限1回に到達したため自動再試行を停止）: {err}")
+        else:
+            self.log(f"[{account_id}] 長期トークン自動延長失敗: {err}")
         return False, err
 
     def start(self) -> None:
@@ -983,6 +1258,13 @@ class ApiAiSchedulerEngine:
                 if cfg.found:
                     self.sync_account_from_excel(acc_id, path, cfg=cfg, del_cfg=del_cfg)
                 if cfg.found and cfg.enabled and cfg.access_token:
+                    if self.is_safety_paused(acc_id, now=now):
+                        st.status = self.get_safety_pause_summary(acc_id, now=now)
+                        until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+                        inherited_logs.append(
+                            f"[{acc_id}] 🛡 安全停止クールダウンを引き継ぎます（解除予定: {until_s} / 理由: {st.safety_pause_reason[:80]}）"
+                        )
+                        continue
                     today_cnt = self.get_today_post_count(acc_id, cfg, today_str=today_str)
                     if cfg.daily_post_limit > 0 and today_cnt >= cfg.daily_post_limit:
                         st.status = f"本日上限({today_cnt}/{cfg.daily_post_limit})"
@@ -1041,6 +1323,9 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         with self._lock:
             for p in st.pending_deletes:
+                retry_dt = _parse_dt(p.get("retry_after", ""))
+                if retry_dt is not None and now < retry_dt:
+                    continue
                 if p.get("force_now") == "1":
                     return True
                 dt = _parse_dt(p.get("scheduled_delete_at", ""))
@@ -1069,6 +1354,21 @@ class ApiAiSchedulerEngine:
                     st.status = "無効/未設定"
                     continue
 
+                # 0. 安全停止・クールダウンチェック（クールダウン中はThreads APIを一切呼ばない）
+                if st.safety_paused_until is not None:
+                    if now < st.safety_paused_until:
+                        new_st = self.get_safety_pause_summary(acc_id, now=now)
+                        if st.status != new_st:
+                            st.status = new_st
+                            self._notify()
+                        continue
+                    # クールダウン期間満了 → 安全に監視再開（通常間隔を再設定し、即時連打はしない）
+                    self.clear_safety_pause(acc_id, manual=False, note="クールダウン期間満了")
+                    self._schedule_next(st, cfg)
+                    st.status = "監視中"
+                    self._notify()
+                    continue
+
                 # 1. 長期トークン自動延長チェック（6時間ごと）
                 if st.last_token_check is None or (now - st.last_token_check) >= timedelta(hours=6):
                     st.last_token_check = now
@@ -1078,6 +1378,8 @@ class ApiAiSchedulerEngine:
                             cfg = load_apiai_config(path, acc_id)
                     except Exception as e:
                         self.log(f"[{acc_id}] トークン自動延長チェックエラー: {e}")
+                    if self.is_safety_paused(acc_id):
+                        continue
 
                 # 2. 自動削除チェック（期限到達済ポストがあれば即実行、それ以外は30秒ごとに確認）
                 delete_due_now = self._has_due_pending_delete(acc_id, now)
@@ -1087,6 +1389,8 @@ class ApiAiSchedulerEngine:
                         self.run_auto_delete_for_account(acc_id, path, silent=True)
                     except Exception as e:
                         self.log(f"[{acc_id}] 自動削除チェックエラー: {e}")
+                    if self.is_safety_paused(acc_id):
+                        continue
 
                 # 3. 1日の最大投稿数上限チェック
                 today_str = now.strftime("%Y-%m-%d")
@@ -1121,6 +1425,8 @@ class ApiAiSchedulerEngine:
                         self._notify()
                         continue
                     self.execute_post_once(acc_id, path, from_scheduler=True)
+                    if self.is_safety_paused(acc_id):
+                        continue
                     # 投稿直後に本日上限へ達したか確認
                     post_now = datetime.now()
                     post_day = post_now.strftime("%Y-%m-%d")
@@ -1141,6 +1447,13 @@ class ApiAiSchedulerEngine:
             self._stop_event.wait(3.0)
 
     def execute_post_once(self, account_id: str, excel_path: str, from_scheduler: bool = False) -> Tuple[bool, str]:
+        if self.is_safety_paused(account_id):
+            st = self.get_state(account_id)
+            until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+            msg = f"安全停止クールダウン中のためAPI投稿を見送りました（解除予定: {until_s} / 理由: {st.safety_pause_reason[:80]}）"
+            self.log(f"[{account_id}] {msg}")
+            return False, msg
+
         if not self._try_acquire_busy(account_id):
             msg = "このアカウントは現在投稿・処理実行中です"
             self.log(f"[{account_id}] {msg}")
@@ -1200,6 +1513,15 @@ class ApiAiSchedulerEngine:
                 self.log(f"[{account_id}] {msg}")
                 return False, msg
 
+            # 同一本文での連続失敗呼び出しを防止
+            publish_sig = hashlib.sha256(post_text.strip().encode("utf-8")).hexdigest()[:16]
+            if publish_sig and publish_sig == st.last_failed_publish_sig:
+                msg = "前回API失敗した投稿文と同一内容のため、同じAPI呼び出しの繰り返しをスキップしました"
+                st.last_result = msg
+                self._save_rotation_file()
+                self.log(f"[{account_id}] {msg}")
+                return False, msg
+
             chosen_topic = _pick_theme_item(cfg.topic, st.rotation_index) if cfg.topic else ""
             topic_note = f" / トピック: {chosen_topic}" if chosen_topic else ""
             self.log(f"[{account_id}] AI生成成功({used_engine}, {len(post_text)}文字{topic_note}) → Threads公式APIへ投稿中...")
@@ -1212,14 +1534,20 @@ class ApiAiSchedulerEngine:
             )
             if not ok_pub:
                 msg = f"API投稿失敗: {pub_err}"
-                st.last_result = msg
-                self._save_rotation_file()
+                with self._lock:
+                    st.last_failed_publish_sig = publish_sig
+                    st.last_result = msg
+                    self._save_rotation_file()
                 self.log(f"[{account_id}] {msg}")
+                self.handle_api_error_for_account(account_id, pub_err, context="publish")
                 return False, msg
 
-            # ユーザーIDが空欄だった場合は自動取得値をExcelへ書き戻す
-            if not cfg.user_id and pub_data.get("user_id"):
-                save_apiai_fields(excel_path, {"user_id": pub_data["user_id"]})
+            # ユーザーIDが空欄または旧アカウントIDと不一致だった場合は自動取得値をExcelへ書き戻す
+            resolved_uid = str(pub_data.get("user_id") or "").strip()
+            if resolved_uid and resolved_uid != cfg.user_id:
+                save_apiai_fields(excel_path, {"user_id": resolved_uid})
+                if cfg.user_id:
+                    self.log(f"[{account_id}] トークンに一致するユーザーID ({resolved_uid}) へ自動更新しました")
 
             now_dt = datetime.now()
             posted_at = now_dt.strftime(DT_FMT)
@@ -1246,12 +1574,18 @@ class ApiAiSchedulerEngine:
                         "text": post_text[:500],
                         "permalink": permalink,
                         "force_now": "",
+                        "fail_count": "0",
+                        "retry_after": "",
+                        "excel_pending_write": "1",
+                        "engine_name": used_engine,
                     })
                 st.post_count += 1
                 st.last_post_at = now_dt
                 st.last_theme = selected_theme
                 st.rotation_index += 1
                 st.next_theme = pick_selected_theme(cfg.prompts, st.rotation_index)
+                st.consecutive_api_failures = 0
+                st.last_failed_publish_sig = ""
                 if st.today_date == today_day:
                     st.today_post_count = max(st.today_post_count, count_today_posts(cfg.history_rows, today_str=today_day)) + 1
                 else:
@@ -1272,7 +1606,13 @@ class ApiAiSchedulerEngine:
                 scheduled_delete_at=scheduled_delete_at,
                 deleted_at="",
             )
-            if not ok_h and h_err:
+            if ok_h:
+                with self._lock:
+                    for p in st.pending_deletes:
+                        if str(p.get("media_id") or "") == media_id:
+                            p["excel_pending_write"] = ""
+                    self._save_rotation_file()
+            elif h_err:
                 self.log(f"[{account_id}] 履歴追記警告（JSON側には保存済のため再起動後も自動削除されます）: {h_err}")
 
             del_note = f" / 削除予定: {scheduled_delete_at}" if scheduled_delete_at else ""
@@ -1280,7 +1620,9 @@ class ApiAiSchedulerEngine:
             return True, f"投稿完了 (ID: {media_id})\n\n{post_text}"
         finally:
             self._release_busy(account_id)
-            if not from_scheduler:
+            if self.is_safety_paused(account_id):
+                st.status = self.get_safety_pause_summary(account_id)
+            elif not from_scheduler:
                 st.status = "監視中" if self._running else "待機中"
             self._notify()
 
@@ -1292,6 +1634,11 @@ class ApiAiSchedulerEngine:
         force_due_now: bool = False,
         ignore_enabled: bool = False,
     ) -> Tuple[int, str]:
+        if self.is_safety_paused(account_id):
+            if not silent:
+                self.log(f"[{account_id}] 安全停止クールダウン中のため自動削除を見送りました")
+            return 0, "安全停止クールダウン中のため自動削除を見送りました"
+
         del_cfg = load_auto_delete_config(excel_path)
         if not ignore_enabled and (not del_cfg.found or not del_cfg.enabled):
             return 0, "自動削除設定が無効です"
@@ -1312,38 +1659,50 @@ class ApiAiSchedulerEngine:
 
         if force_due_now:
             targets = list(active_posts)
-        elif "件数" in mode or "上限" in mode:
-            keep = max(0, del_cfg.max_keep)
-            if len(active_posts) > keep:
-                targets = active_posts[: len(active_posts) - keep]
-        elif "日時" in mode and del_cfg.cutoff_datetime:
-            cutoff = _parse_dt(del_cfg.cutoff_datetime)
-            if cutoff:
-                for row in active_posts:
-                    dt = _parse_dt(row.get("posted_at", ""))
-                    if dt and dt <= cutoff:
-                        targets.append(row)
         else:
-            # デフォルト: 時間経過（リセット直後 or 削除予定時刻到達 or 投稿時刻+最小経過時間）
-            min_sec = max(1.0, float(del_cfg.min_seconds))
+            eligible_posts = []
             for row in active_posts:
-                if row.get("force_now") == "1":
-                    targets.append(row)
+                retry_dt = _parse_dt(row.get("retry_after", ""))
+                if retry_dt is not None and now < retry_dt:
                     continue
-                sched_dt = _parse_dt(row.get("scheduled_delete_at", ""))
-                if sched_dt is not None:
-                    if now >= sched_dt:
+                eligible_posts.append(row)
+
+            if "件数" in mode or "上限" in mode:
+                keep = max(0, del_cfg.max_keep)
+                if len(active_posts) > keep:
+                    excess = active_posts[: len(active_posts) - keep]
+                    eligible_ids = {r["media_id"] for r in eligible_posts}
+                    targets = [r for r in excess if r["media_id"] in eligible_ids]
+            elif "日時" in mode and del_cfg.cutoff_datetime:
+                cutoff = _parse_dt(del_cfg.cutoff_datetime)
+                if cutoff:
+                    for row in eligible_posts:
+                        dt = _parse_dt(row.get("posted_at", ""))
+                        if dt and dt <= cutoff:
+                            targets.append(row)
+            else:
+                # デフォルト: 時間経過（リセット直後 or 削除予定時刻到達 or 投稿時刻+最小経過時間）
+                min_sec = max(1.0, float(del_cfg.min_seconds))
+                for row in eligible_posts:
+                    if row.get("force_now") == "1":
                         targets.append(row)
-                    continue
-                dt = _parse_dt(row.get("posted_at", ""))
-                if dt and (dt + timedelta(seconds=min_sec)) <= now:
-                    targets.append(row)
+                        continue
+                    sched_dt = _parse_dt(row.get("scheduled_delete_at", ""))
+                    if sched_dt is not None:
+                        if now >= sched_dt:
+                            targets.append(row)
+                        continue
+                    dt = _parse_dt(row.get("posted_at", ""))
+                    if dt and (dt + timedelta(seconds=min_sec)) <= now:
+                        targets.append(row)
 
         if not force_due_now and del_cfg.max_count_per_run > 0 and len(targets) > del_cfg.max_count_per_run:
             targets = targets[: del_cfg.max_count_per_run]
 
         deleted_count = 0
         failed_count = 0
+        skipped_count = 0
+        safety_triggered = False
         for row in targets:
             mid = row["media_id"]
             ok, err = ThreadsApiClient.delete_post(cfg.access_token, mid)
@@ -1356,17 +1715,72 @@ class ApiAiSchedulerEngine:
                 deleted_count += 1
                 self.log(f"[{account_id}] 自動削除完了: ID={mid} ({done_at})")
             else:
-                failed_count += 1
-                self.log(f"[{account_id}] 自動削除失敗 (ID={mid}): {err}")
+                err_info = classify_meta_api_error(err)
+                # 制限・ブロック・認証系エラーは即座にアカウント安全停止＆以降の削除呼び出しを中断
+                if err_info["trigger_safety_stop"]:
+                    safety_triggered = True
+                    failed_count += 1
+                    self.trigger_safety_pause(
+                        account_id,
+                        category=err_info["category"],
+                        reason=err,
+                        cooldown_hours=int(err_info.get("cooldown_hours") or 6),
+                        label=str(err_info.get("short_label") or "安全停止"),
+                    )
+                    break
+
+                is_perm, status_lbl = _classify_delete_error(err)
+                if is_perm:
+                    skipped_count += 1
+                    with self._lock:
+                        st.pending_deletes = [p for p in st.pending_deletes if str(p.get("media_id") or "") != mid]
+                        st.skipped_deletes[mid] = status_lbl
+                        self._save_rotation_file()
+                    mark_apiai_history_delete_skipped(excel_path, mid, status_label=status_lbl)
+                    self.log(
+                        f"[{account_id}] 自動削除スキップ (ID={mid} / {status_lbl}): {err} → 無限リトライ防止のため自動削除対象から除外しました"
+                    )
+                else:
+                    # 失敗してもやり直しは1回まで（初回 + やり直し1回 = 計2回で停止）
+                    failed_count += 1
+                    prev_fails = int(str(row.get("fail_count") or "0") or "0")
+                    new_fails = prev_fails + 1
+                    if new_fails >= 2 or not err_info["allow_retry"]:
+                        with self._lock:
+                            st.pending_deletes = [p for p in st.pending_deletes if str(p.get("media_id") or "") != mid]
+                            st.skipped_deletes[mid] = "削除失敗(再試行済)"
+                            self._save_rotation_file()
+                        mark_apiai_history_delete_skipped(excel_path, mid, status_label="削除失敗(再試行済)")
+                        self.log(f"[{account_id}] 自動削除失敗 (ID={mid}): {err} → やり直し上限(1回)に達したため自動再試行を停止しました")
+                    else:
+                        wait_m = 15
+                        retry_at = (datetime.now() + timedelta(minutes=wait_m)).strftime(DT_FMT)
+                        with self._lock:
+                            for p in st.pending_deletes:
+                                if str(p.get("media_id") or "") == mid:
+                                    p["fail_count"] = str(new_fails)
+                                    p["retry_after"] = retry_at
+                                    p["force_now"] = ""
+                                    break
+                            self._save_rotation_file()
+                        self.log(f"[{account_id}] 自動削除失敗 (ID={mid}): {err} → {wait_m}分後に1回だけ再試行します (やり直し残1回)")
             time.sleep(0.4)
 
-        if deleted_count > 0 or failed_count > 0 or not silent:
-            msg = f"{deleted_count}件を削除しました" if failed_count == 0 else f"{deleted_count}件を削除しました（失敗: {failed_count}件）"
+        if deleted_count > 0 or failed_count > 0 or skipped_count > 0 or not silent:
+            notes = []
+            if safety_triggered:
+                notes.append("🛡安全停止発動")
+            if failed_count > 0:
+                notes.append(f"失敗: {failed_count}件")
+            if skipped_count > 0:
+                notes.append(f"権限/不在スキップ: {skipped_count}件")
+            suffix = f"（{' / '.join(notes)}）" if notes else ""
+            msg = f"{deleted_count}件を削除しました{suffix}"
             self.log(f"[{account_id}] 自動削除チェック完了: {msg}")
-            if deleted_count > 0:
+            if deleted_count > 0 and not safety_triggered:
                 st.last_result = f"自動削除完了 ({deleted_count}件 / {datetime.now().strftime('%H:%M')})"
                 self._save_rotation_file()
-                self._notify()
+            self._notify()
             return deleted_count, msg
         return deleted_count, f"{deleted_count}件を削除しました"
 
@@ -1377,6 +1791,13 @@ class ApiAiSchedulerEngine:
         bypass_daily_limit: bool = True,
     ) -> Tuple[bool, str]:
         """ポスト待機時間をリセットして即時投稿を実行し、完了後に新しい待機時間を再設定して保存する"""
+        if self.is_safety_paused(account_id):
+            st = self.get_state(account_id)
+            until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+            msg = f"安全停止クールダウン中（解除予定: {until_s}）のため即時投稿をブロックしました。再開する場合は先に『🛡 安全停止解除』を押してください。"
+            self.log(f"[{account_id}] {msg}")
+            return False, msg
+
         st = self.get_state(account_id)
         now = datetime.now()
         with self._lock:
@@ -1398,10 +1819,9 @@ class ApiAiSchedulerEngine:
                 self._schedule_next(st, refreshed_cfg)
                 if st.next_run_at:
                     self.log(f"[{account_id}] 即時投稿完了 → 次回ポスト予定を {st.next_run_at.strftime('%m/%d %H:%M:%S')} に更新しました")
-        else:
+        elif not self.is_safety_paused(account_id):
             if self._running:
-                st.next_run_at = datetime.now() + timedelta(minutes=5)
-                self._save_rotation_file()
+                self._schedule_next(st, refreshed_cfg)
         self._notify()
         return ok, msg
 
@@ -1412,6 +1832,13 @@ class ApiAiSchedulerEngine:
         ignore_disabled: bool = True,
     ) -> Tuple[int, str]:
         """削除待機時間をリセット(即時期限化)して対象ポストを今すぐ削除する"""
+        if self.is_safety_paused(account_id):
+            st = self.get_state(account_id)
+            until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+            msg = f"安全停止クールダウン中（解除予定: {until_s}）のため即時削除をブロックしました。再開する場合は先に『🛡 安全停止解除』を押してください。"
+            self.log(f"[{account_id}] {msg}")
+            return 0, msg
+
         cfg = load_apiai_config(excel_path, account_id)
         del_cfg = load_auto_delete_config(excel_path)
         self.sync_account_from_excel(account_id, excel_path, cfg=cfg, del_cfg=del_cfg)

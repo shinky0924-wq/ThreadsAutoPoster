@@ -13,6 +13,7 @@ Web AI 実行ブリッジ — ウィンドウ非表示(裏側実行) / 表示切
   3. PySide6 QtWebEngine 別プロセス (インストール済みの場合)
 """
 import argparse
+import atexit
 import base64
 import hashlib
 import json
@@ -26,7 +27,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 WEB_AI_URLS: Dict[str, str] = {
@@ -49,6 +50,9 @@ WEB_ONLY_ENGINES = {"venice", "plai", "deepai", "copilot", "chrome_builtin"}
 LOGIN_FREE_WEB_ENGINES = {"duckai", "gemini", "venice", "plai", "deepai", "copilot"}
 
 _PROFILE_LOCK = threading.Lock()
+_ACTIVE_PROCS_LOCK = threading.Lock()
+_ACTIVE_PROCS: Set[subprocess.Popen] = set()
+_ACTIVE_PROFILE_DIRS: Set[str] = set()
 
 
 # ==============================================================================
@@ -632,18 +636,98 @@ class _MiniCdpClient:
 # ==============================================================================
 # Tier 1: Native Windows Edge/Chrome CDP Driver (Headless or Visible, Zero Pip!)
 # ==============================================================================
+def _register_proc(proc: subprocess.Popen, profile_dir: str = "") -> None:
+    with _ACTIVE_PROCS_LOCK:
+        _ACTIVE_PROCS.add(proc)
+        if profile_dir:
+            _ACTIVE_PROFILE_DIRS.add(os.path.abspath(profile_dir))
+
+
+def _unregister_proc(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    with _ACTIVE_PROCS_LOCK:
+        _ACTIVE_PROCS.discard(proc)
+
+
 def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
     if proc is None:
         return
+    pid = getattr(proc, "pid", None)
     try:
+        if sys.platform == "win32" and pid:
+            # Windowsでは親PIDのみ終了しても子プロセス(GPU/Crashpad/Renderer等)が残って
+            # フォルダロックの原因になるため、プロセスツリーごと確実に終了する
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5.0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
+                pass
         if proc.poll() is None:
             proc.terminate()
             try:
-                proc.wait(timeout=3.0)
+                proc.wait(timeout=2.0)
             except Exception:
                 proc.kill()
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    pass
     except Exception:
         pass
+    finally:
+        _unregister_proc(proc)
+
+
+def _kill_orphans_by_profile_dir(profile_dir: str) -> None:
+    """
+    Windowsで強制終了等により取り残された、このアプリ専用プロファイル
+    (ai_window_profile) を掴んでいるブラウザ残骸プロセスのみを終了する。
+    ※ ユーザーの通常ブラウザには一切触れない。
+    """
+    if sys.platform != "win32" or not profile_dir:
+        return
+    abs_prof = os.path.abspath(profile_dir)
+    if "ai_window_profile" not in abs_prof.lower():
+        return
+    escaped = abs_prof.replace("'", "''")
+    ps_cmd = (
+        f"$p = '{escaped}'; "
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -match '^(chrome|msedge|brave)\\.exe$' -and $_.CommandLine -and $_.CommandLine.IndexOf($p, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        pass
+
+
+def cleanup_all_web_ai_processes(profile_dir: str = "") -> None:
+    """アプリ終了時に Web AI 用の子プロセスツリーをすべて解放し、フォルダロックを防ぐ"""
+    with _ACTIVE_PROCS_LOCK:
+        procs = list(_ACTIVE_PROCS)
+        prof_dirs = set(_ACTIVE_PROFILE_DIRS)
+    for proc in procs:
+        _terminate_proc(proc)
+    if profile_dir:
+        prof_dirs.add(os.path.abspath(profile_dir))
+    for pdir in prof_dirs:
+        _kill_orphans_by_profile_dir(pdir)
+
+
+atexit.register(cleanup_all_web_ai_processes)
 
 
 def _generate_via_native_cdp(
@@ -673,6 +757,12 @@ def _generate_via_native_cdp(
         "--disable-blink-features=AutomationControlled",
         "--disable-extensions",
         "--disable-popup-blocking",
+        "--disable-crash-reporter",
+        "--no-crash-upload",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-sync",
+        "--metrics-recording-only",
         "--lang=ja-JP",
         "--window-size=1100,820",
     ]
@@ -691,10 +781,12 @@ def _generate_via_native_cdp(
         try:
             proc = subprocess.Popen(
                 args,
+                cwd=tempfile.gettempdir(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=creation_flags,
             )
+            _register_proc(proc, base_prof)
 
             # CDP エンドポイント待機
             ws_url = ""
@@ -806,7 +898,16 @@ def _generate_via_native_cdp(
             return False, "", f"ブラウザ自動生成エラー({engine}): {e}"
         finally:
             if cdp is not None:
+                try:
+                    cdp.call("Browser.close", timeout=2.0)
+                except Exception:
+                    pass
                 cdp.close()
+            if proc is not None:
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    pass
             _terminate_proc(proc)
 
 
@@ -963,17 +1064,28 @@ def _generate_via_pyside6_subproc(
         env.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if (sys.platform == "win32" and not show_window) else 0
 
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(40, int(timeout_sec) + 20),
-            env=env,
-            creationflags=creation_flags,
-        )
-        for line in reversed((proc.stdout or "").splitlines()):
+        proc: Optional[subprocess.Popen] = None
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=tempfile.gettempdir(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=creation_flags,
+            )
+            _register_proc(proc, profile_dir)
+            stdout_txt, stderr_txt = proc.communicate(timeout=max(40, int(timeout_sec) + 20))
+        except subprocess.TimeoutExpired:
+            _terminate_proc(proc)
+            return False, "", f"AI専用ウィンドウがタイムアウトしました({engine}, {timeout_sec}秒)"
+        finally:
+            _terminate_proc(proc)
+
+        for line in reversed((stdout_txt or "").splitlines()):
             line = line.strip()
             if line.startswith("{") and line.endswith("}"):
                 try:
@@ -983,11 +1095,9 @@ def _generate_via_pyside6_subproc(
                     return False, "", str(obj.get("error") or "AI専用ウィンドウ出力取得失敗")
                 except Exception:
                     pass
-        err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        detail = err_tail[-1][:180] if err_tail else f"終了コード {proc.returncode}"
+        err_tail = (stderr_txt or stdout_txt or "").strip().splitlines()
+        detail = err_tail[-1][:180] if err_tail else f"終了コード {proc.returncode if proc else -1}"
         return False, "", f"AI専用ウィンドウ取得失敗({engine}): {detail}"
-    except subprocess.TimeoutExpired:
-        return False, "", f"AI専用ウィンドウがタイムアウトしました({engine}, {timeout_sec}秒)"
     except Exception as e:
         return False, "", f"AI専用ウィンドウ起動エラー({engine}): {e}"
     finally:

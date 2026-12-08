@@ -36,6 +36,7 @@ from apiai_core.excel_store import (
     save_apiai_fields,
     scan_account_excels,
 )
+from apiai_core.ai_window_bridge import cleanup_all_web_ai_processes
 from apiai_core.scheduler_engine import ApiAiSchedulerEngine
 from apiai_core.threads_api import ThreadsApiClient
 
@@ -210,8 +211,9 @@ class ThreadsApiAiApp:
         ttk.Button(rbar, text="⚡ ポスト待機リセット → 即時投稿", style="Warn.TButton", command=self._on_reset_post_wait).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(rbar, text="🗑 削除待機リセット → 即時削除", style="Warn.TButton", command=self._on_reset_delete_wait).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(rbar, text="🔁 選択アカウント両方リセット (削除&投稿)", style="ResetSub.TButton", command=self._on_reset_both_waits).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(rbar, text="🌐 全有効アカウント待機リセット", command=self._on_reset_all_accounts_waits).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Label(rbar, text="※再起動時もポスト待機・削除待機・削除対象・テーマを自動引き継ぎ", style="ResetHint.TLabel").pack(side=tk.RIGHT)
+        ttk.Button(rbar, text="🌐 全有効アカウント待機リセット", command=self._on_reset_all_accounts_waits).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(rbar, text="🛡 安全停止解除", command=self._on_clear_safety_pause).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(rbar, text="※制限/ブロック検知時は自動安全停止・クールダウン（API再試行は最大1回）", style="ResetHint.TLabel").pack(side=tk.RIGHT)
 
         # PanedWindow: Top Account Table + Bottom Detail Notebook
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
@@ -594,10 +596,11 @@ class ThreadsApiAiApp:
             if len(next_theme_str) > 22:
                 next_theme_str = next_theme_str[:21] + "…"
 
+            status_disp = self.scheduler.get_safety_pause_summary(acc_id, now=now) or st.status
             vals = (
                 acc_id,
                 "有効" if cfg.enabled else "無効",
-                st.status,
+                status_disp,
                 daily_str,
                 "設定済" if cfg.access_token else "未設定",
                 cfg.ai_engine[:20],
@@ -641,9 +644,14 @@ class ThreadsApiAiApp:
             next_theme_s = next_theme_s[:35] + "…"
         tok_s = self.scheduler.get_token_refresh_summary(acc_id, cfg)
         win_s = "ON" if cfg.use_ai_window else "OFF"
+        safety_line = ""
+        if self.scheduler.is_safety_paused(acc_id):
+            st = self.scheduler.get_state(acc_id)
+            until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+            safety_line = f"\n🛡 安全停止クールダウン中（解除予定: {until_s} / 理由: {st.safety_pause_reason[:70]}）"
         self.detail_status_var.set(
             f"本日: {cap_s}  ｜  次回投稿: {next_post_s}  ｜  削除待機({del_cnt}件): {next_del_s}  ｜  次回テーマ: {next_theme_s}\n"
-            f"AIウィンドウ: {win_s}  ｜  失敗時リトライ: {cfg.ai_retry_count}回  ｜  {tok_s}"
+            f"AIウィンドウ: {win_s}  ｜  失敗時リトライ: {cfg.ai_retry_count}回  ｜  {tok_s}{safety_line}"
         )
 
     def _on_select_account(self, _event=None) -> None:
@@ -770,10 +778,18 @@ class ThreadsApiAiApp:
         if not pair:
             return
         acc_id, path = pair
+        prev_cfg = self.account_configs.get(acc_id)
+        new_tok = str(self.vars["access_token"].get()).strip()
+        new_uid = str(self.vars["user_id"].get()).strip()
+        # アクセストークンを別アカウントへ差し替えた際、古いユーザーIDが残っていたら自動クリア（次回自動取得）
+        if prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token and new_uid and new_uid == prev_cfg.user_id:
+            new_uid = ""
+            self.vars["user_id"].set("")
+
         updates = {
             "enabled": bool(self.vars["enabled"].get()),
-            "access_token": str(self.vars["access_token"].get()).strip(),
-            "user_id": str(self.vars["user_id"].get()).strip(),
+            "access_token": new_tok,
+            "user_id": new_uid,
             "app_secret": str(self.vars["app_secret"].get()).strip(),
             "reply_control": str(self.vars["reply_control"].get()).strip() or "everyone",
             "ai_engine": str(self.vars["ai_engine"].get()).strip() or "duckai, gemini, pollinations",
@@ -791,6 +807,10 @@ class ThreadsApiAiApp:
         }
         ok, msg = save_apiai_fields(path, updates)
         if ok:
+            if prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token:
+                st = self.scheduler.get_state(acc_id)
+                if st.safety_pause_category in ("auth", "permission", "retry_limit"):
+                    self.scheduler.clear_safety_pause(acc_id, manual=False, note="新しいアクセストークン保存")
             self.reload_accounts()
             self.scheduler.log(f"[{acc_id}] 設定をExcelへ保存しました")
             messagebox.showinfo("保存完了", f"{acc_id} の設定をExcelへ保存しました。")
@@ -814,11 +834,15 @@ class ThreadsApiAiApp:
                 uname = str(data.get("username") or "")
                 if uid:
                     save_apiai_fields(path, {"access_token": tok, "user_id": uid})
+                st = self.scheduler.get_state(acc_id)
+                if st.safety_pause_category == "auth":
+                    self.scheduler.clear_safety_pause(acc_id, manual=False, note="トークン接続確認OK")
                 self.scheduler.log(f"[{acc_id}] トークン接続OK! @{uname} (ID: {uid})")
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("接続OK", f"接続成功！\n\nユーザー名: @{uname}\nユーザーID: {uid}\n\nユーザーIDをExcelへ自動保存しました。")))
             else:
                 self.scheduler.log(f"[{acc_id}] トークン確認エラー: {err}")
-                self.root.after(0, lambda: messagebox.showerror("接続失敗", err))
+                self.scheduler.handle_api_error_for_account(acc_id, err, context="manual")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showerror("接続失敗", err)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -845,7 +869,8 @@ class ThreadsApiAiApp:
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("変換成功", f"長期トークン(約{days}日)へ変換し、Excelへ自動保存しました！")))
             else:
                 self.scheduler.log(f"[{acc_id}] 長期トークン変換失敗: {err}")
-                self.root.after(0, lambda: messagebox.showerror("変換失敗", err))
+                self.scheduler.handle_api_error_for_account(acc_id, err, context="manual")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showerror("変換失敗", err)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -871,7 +896,8 @@ class ThreadsApiAiApp:
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("更新成功", f"トークン有効期限を約{days}日に延長し、Excelへ保存しました！")))
             else:
                 self.scheduler.log(f"[{acc_id}] トークン更新失敗: {err}")
-                self.root.after(0, lambda: messagebox.showerror("更新失敗", err))
+                self.scheduler.handle_api_error_for_account(acc_id, err, context="manual")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showerror("更新失敗", err)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -966,6 +992,28 @@ class ThreadsApiAiApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_clear_safety_pause(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, _ = pair
+        if not self.scheduler.is_safety_paused(acc_id):
+            messagebox.showinfo("安全停止なし", f"{acc_id} は現在安全停止クールダウン中ではありません。")
+            return
+        st = self.scheduler.get_state(acc_id)
+        until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+        if not messagebox.askyesno(
+            "安全停止クールダウン解除",
+            f"アカウント「{acc_id}」は安全停止中です。\n\n"
+            f"解除予定: {until_s}\n"
+            f"理由: {st.safety_pause_reason[:140]}\n\n"
+            f"制限やトークンの原因を確認済みですか？\n手動で安全停止を解除して再開可能にしますか？",
+        ):
+            return
+        self.scheduler.clear_safety_pause(acc_id, manual=True)
+        self.reload_accounts()
+        messagebox.showinfo("解除完了", f"{acc_id} の安全停止クールダウンを解除しました。")
+
     def _on_reset_all_accounts_waits(self) -> None:
         targets = [
             (acc_id, path)
@@ -973,15 +1021,16 @@ class ThreadsApiAiApp:
             if (acc_id in self.account_configs)
             and self.account_configs[acc_id].enabled
             and bool(self.account_configs[acc_id].access_token)
+            and not self.scheduler.is_safety_paused(acc_id)
         ]
         if not targets:
-            messagebox.showinfo("対象アカウントなし", "有効かつAPIトークン設定済みのアカウントがありません。")
+            messagebox.showinfo("対象アカウントなし", "実行可能なアカウントがありません（無効・未設定、または安全停止クールダウン中です）。")
             return
         names = ", ".join(acc_id for acc_id, _ in targets)
         if not messagebox.askyesno(
             "全有効アカウント待機リセット",
             f"有効な全 {len(targets)} アカウント（{names}）の削除待機・ポスト待機をリセットし、\n"
-            f"順番に「即時削除 → 即時投稿」を実行しますか？",
+            f"順番に「即時削除 → 即時投稿」を実行しますか？\n※安全停止クールダウン中のアカウントは自動除外されます。",
         ):
             return
 
@@ -1030,7 +1079,8 @@ class ThreadsApiAiApp:
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("削除完了", f"投稿 (ID: {media_id}) を削除しました。")))
             else:
                 self.scheduler.log(f"[{acc_id}] 削除失敗: {err}")
-                self.root.after(0, lambda: messagebox.showerror("削除失敗", err))
+                self.scheduler.handle_api_error_for_account(acc_id, err, context="manual")
+                self.root.after(0, lambda: (self.reload_accounts(), messagebox.showerror("削除失敗", err)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1058,7 +1108,16 @@ class ThreadsApiAiApp:
                 self.root.after_cancel(self._ui_tick_after_id)
             except Exception:
                 pass
-        self.root.destroy()
+        try:
+            cleanup_all_web_ai_processes(os.path.join(BASE_DIR, "ai_window_profile"))
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+        # バックグラウンドスレッドやファイルハンドルがフォルダを掴み続けないよう確実に終了
+        os._exit(0)
 
 
 def main() -> None:
@@ -1083,6 +1142,11 @@ def main() -> None:
         except Exception:
             pass
         raise
+    finally:
+        try:
+            cleanup_all_web_ai_processes(os.path.join(BASE_DIR, "ai_window_profile"))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
