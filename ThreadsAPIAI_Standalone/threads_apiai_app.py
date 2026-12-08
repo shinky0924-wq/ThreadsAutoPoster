@@ -62,7 +62,7 @@ class ThreadsApiAiApp:
 
         self.scheduler = ApiAiSchedulerEngine(
             log_dir=os.path.join(BASE_DIR, "logs"),
-            on_log=self._enqueue_log,
+            on_account_log=self._enqueue_account_log,
             on_state_change=self._enqueue_refresh_table,
         )
 
@@ -394,8 +394,24 @@ class ThreadsApiAiApp:
     def _build_log_tab(self, parent: ttk.Frame) -> None:
         l_bar = ttk.Frame(parent, style="Card.TFrame")
         l_bar.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(l_bar, text="実行ログ（logs/ フォルダにも自動保存）", style="Muted.TLabel").pack(side=tk.LEFT)
+
+        ttk.Label(l_bar, text="表示ログ:", style="Card.TLabel").pack(side=tk.LEFT, padx=(0, 6))
+        self.log_filter_var = tk.StringVar(value="選択アカウント連動")
+        self.log_filter_combo = ttk.Combobox(
+            l_bar,
+            textvariable=self.log_filter_var,
+            state="readonly",
+            width=24,
+            values=["選択アカウント連動", "すべて（全アカウント）"],
+        )
+        self.log_filter_combo.pack(side=tk.LEFT, padx=(0, 10))
+        self.log_filter_combo.bind("<<ComboboxSelected>>", lambda _e: self._render_log_view())
+
+        self.log_target_info_var = tk.StringVar(value="logs/ にアカウント別保存")
+        ttk.Label(l_bar, textvariable=self.log_target_info_var, style="Muted.TLabel").pack(side=tk.LEFT)
+
         ttk.Button(l_bar, text="ログクリア", command=self._clear_logs).pack(side=tk.RIGHT)
+        ttk.Button(l_bar, text="📂 ログフォルダを開く", command=self._on_open_log_folder).pack(side=tk.RIGHT, padx=(0, 6))
 
         self.log_text = tk.Text(
             parent,
@@ -411,22 +427,81 @@ class ThreadsApiAiApp:
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         ls.pack(side=tk.RIGHT, fill=tk.Y)
 
-    def _enqueue_log(self, line: str) -> None:
+    def _get_active_log_target(self) -> Optional[str]:
+        mode = str(self.log_filter_var.get() or "選択アカウント連動")
+        if mode == "すべて（全アカウント）":
+            return None
+        if mode == "選択アカウント連動":
+            return self.selected_account_id
+        return mode
+
+    def _refresh_log_filter_options(self) -> None:
+        acc_ids = [acc_id for acc_id, _ in self.account_items]
+        vals = ["選択アカウント連動", "すべて（全アカウント）"] + acc_ids
+        self.log_filter_combo.configure(values=vals)
+        cur = str(self.log_filter_var.get() or "")
+        if cur not in vals:
+            self.log_filter_var.set("選択アカウント連動")
+
+    def _render_log_view(self) -> None:
+        target = self._get_active_log_target()
+        lines = self.scheduler.get_logs(account_id=target)
+        if target:
+            log_file = self.scheduler.get_account_log_file(target)
+            rel_disp = os.path.relpath(log_file, BASE_DIR)
+            self.log_target_info_var.set(f"アカウント別ログ: {target}  ({rel_disp})")
+        else:
+            log_file = self.scheduler.get_account_log_file(None)
+            rel_disp = os.path.relpath(log_file, BASE_DIR)
+            self.log_target_info_var.set(f"全アカウント統合ログ  ({rel_disp})")
+
+        self.log_text.configure(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        if lines:
+            self.log_text.insert(tk.END, "\n".join(lines) + "\n")
+            self.log_text.see(tk.END)
+        else:
+            empty_msg = f"（{target} のログはまだありません）\n" if target else "（実行ログはまだありません）\n"
+            self.log_text.insert(tk.END, empty_msg)
+        self.log_text.configure(state=tk.DISABLED)
+
+    def _enqueue_account_log(self, acc_id: Optional[str], line: str) -> None:
         try:
-            self.root.after(0, lambda: self._append_log_ui(line))
+            self.root.after(0, lambda: self._append_log_ui(acc_id, line))
         except Exception:
             pass
 
-    def _append_log_ui(self, line: str) -> None:
+    def _append_log_ui(self, acc_id: Optional[str], line: str) -> None:
+        target = self._get_active_log_target()
+        if target is not None and acc_id != target:
+            return
         self.log_text.configure(state=tk.NORMAL)
+        # 初期の空プレースホルダー表示があれば消してから追記
+        cur_txt = self.log_text.get("1.0", "end-1c")
+        if cur_txt.startswith("（") and cur_txt.endswith("まだありません）"):
+            self.log_text.delete("1.0", tk.END)
         self.log_text.insert(tk.END, line + "\n")
         self.log_text.see(tk.END)
         self.log_text.configure(state=tk.DISABLED)
 
     def _clear_logs(self) -> None:
-        self.log_text.configure(state=tk.NORMAL)
-        self.log_text.delete("1.0", tk.END)
-        self.log_text.configure(state=tk.DISABLED)
+        target = self._get_active_log_target()
+        self.scheduler.clear_logs(account_id=target)
+        self._render_log_view()
+
+    def _on_open_log_folder(self) -> None:
+        target = self._get_active_log_target()
+        folder = self.scheduler.get_account_log_dir(target)
+        os.makedirs(folder, exist_ok=True)
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(folder)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", folder])
+            else:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as e:
+            messagebox.showerror("開けません", f"ログフォルダを開けませんでした: {e}")
 
     def _enqueue_refresh_table(self) -> None:
         try:
@@ -481,6 +556,7 @@ class ThreadsApiAiApp:
                 self.scheduler.log(f"[{acc_id}] 状態同期エラー: {e}")
 
         self._refresh_table_rows()
+        self._refresh_log_filter_options()
 
         if self.selected_account_id and self.selected_account_id in self.account_configs:
             self._populate_detail_for(self.selected_account_id)
@@ -490,6 +566,8 @@ class ThreadsApiAiApp:
             if self.tree.exists(first_id):
                 self.tree.selection_set(first_id)
             self._populate_detail_for(first_id)
+        else:
+            self._render_log_view()
 
     def _refresh_table_rows(self) -> None:
         prev_sel = self.selected_account_id
@@ -598,6 +676,8 @@ class ThreadsApiAiApp:
         self.vars["daily_post_limit"].set(str(cfg.daily_post_limit))
         self.vars["token_refresh_days"].set(str(cfg.token_refresh_days))
         self._update_detail_status_line(acc_id)
+        if str(self.log_filter_var.get() or "") == "選択アカウント連動":
+            self._render_log_view()
 
         merged_rows = self.scheduler.get_merged_history_rows(acc_id, cfg)
         for item in self.hist_tree.get_children():
@@ -664,10 +744,10 @@ class ThreadsApiAiApp:
         if ok:
             self.selected_account_id = safe_name
             self.reload_accounts()
-            self.scheduler.log(f"新規アカウントExcelを作成しました: {path}")
+            self.scheduler.log(f"[{safe_name}] 新規アカウントExcelを作成しました: {path}", account_id=safe_name)
             messagebox.showinfo("作成完了", f"{msg}\n\n「API・設定クイック編集」タブにトークンとAIキーを入れて保存してください。")
         else:
-            self.scheduler.log(f"新規アカウント作成失敗: {msg}")
+            self.scheduler.log(f"[{safe_name}] 新規アカウント作成失敗: {msg}", account_id=safe_name)
             messagebox.showerror("作成失敗", msg)
 
     def _on_open_excel(self) -> None:

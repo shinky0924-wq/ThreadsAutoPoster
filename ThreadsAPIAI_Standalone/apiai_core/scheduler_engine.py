@@ -234,9 +234,11 @@ class ApiAiSchedulerEngine:
         log_dir: str,
         on_log: Optional[Callable[[str], None]] = None,
         on_state_change: Optional[Callable[[], None]] = None,
+        on_account_log: Optional[Callable[[Optional[str], str], None]] = None,
     ):
         self.log_dir = log_dir
         self._on_log = on_log
+        self._on_account_log = on_account_log
         self._on_state_change = on_state_change
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -244,8 +246,12 @@ class ApiAiSchedulerEngine:
         self._running = False
         self._accounts: Dict[str, str] = {}  # account_id -> excel_path
         self._states: Dict[str, AccountRuntimeState] = {}
+        self._all_logs: List[str] = []
+        self._account_logs: Dict[str, List[str]] = {}
+        self._preloaded_log_accounts: set = set()
         self._state_file = os.path.join(os.path.dirname(os.path.abspath(log_dir)), "apiai_rotation_state.json")
         self._persisted_rotations: Dict[str, Dict[str, Any]] = self._load_rotation_file()
+        self._preload_combined_log_tail()
 
     def _load_rotation_file(self) -> Dict[str, Dict[str, Any]]:
         try:
@@ -350,16 +356,131 @@ class ApiAiSchedulerEngine:
     def is_running(self) -> bool:
         return self._running
 
-    def log(self, msg: str) -> None:
-        stamp = datetime.now().strftime("%H:%M:%S")
-        line = f"[{stamp}] {msg}"
+    @staticmethod
+    def _sanitize_log_folder_name(account_id: str) -> str:
+        safe = re.sub(r'[\\/:*?"<>|]+', "_", str(account_id or "").strip()).strip(". ")
+        return safe or "unknown_account"
+
+    def get_account_log_dir(self, account_id: Optional[str] = None) -> str:
+        if not account_id:
+            return self.log_dir
+        return os.path.join(self.log_dir, self._sanitize_log_folder_name(account_id))
+
+    def get_account_log_file(self, account_id: Optional[str] = None, dt: Optional[datetime] = None) -> str:
+        cur = dt or datetime.now()
+        folder = self.get_account_log_dir(account_id)
+        return os.path.join(folder, f"apiai_{cur.strftime('%Y%m%d')}.log")
+
+    def _extract_account_id_from_msg(self, msg: str) -> Optional[str]:
+        m = re.match(r"^\s*\[([^\]]+)\]\s+", str(msg or ""))
+        if not m:
+            return None
+        cand = m.group(1).strip()
+        if not cand:
+            return None
+        with self._lock:
+            if cand in self._accounts or cand in self._states or cand in self._account_logs:
+                return cand
+        # 既知のアカウント一覧が空または読み込み直後でも、日時形式等でなければアカウント名とみなす
+        if not re.match(r"^\d{2}:\d{2}:\d{2}$", cand) and not re.match(r"^\d{4}-\d{2}-\d{2}", cand):
+            if cand.upper() not in ("INFO", "WARN", "ERROR", "DEBUG", "AI", "APIAI"):
+                return cand
+        return None
+
+    @staticmethod
+    def _format_loaded_log_line(raw_line: str) -> str:
+        s = raw_line.rstrip("\r\n")
+        m = re.match(r"^\[(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\]\s*(.*)$", s)
+        if m:
+            return f"[{m.group(2)}] {m.group(3)}"
+        return s
+
+    def _preload_combined_log_tail(self, max_lines: int = 300) -> None:
         try:
-            os.makedirs(self.log_dir, exist_ok=True)
-            log_file = os.path.join(self.log_dir, f"apiai_{datetime.now().strftime('%Y%m%d')}.log")
-            with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+            path = self.get_account_log_file(None)
+            if not os.path.isfile(path):
+                return
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()[-max_lines:]
+            with self._lock:
+                self._all_logs = [self._format_loaded_log_line(ln) for ln in lines if ln.strip()]
         except Exception:
             pass
+
+    def _preload_account_log_tail(self, account_id: str, max_lines: int = 200) -> None:
+        if not account_id or account_id in self._preloaded_log_accounts:
+            return
+        self._preloaded_log_accounts.add(account_id)
+        try:
+            path = self.get_account_log_file(account_id)
+            if not os.path.isfile(path):
+                return
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()[-max_lines:]
+            formatted = [self._format_loaded_log_line(ln) for ln in lines if ln.strip()]
+            if formatted:
+                with self._lock:
+                    existing = self._account_logs.get(account_id, [])
+                    self._account_logs[account_id] = (formatted + existing)[-1000:]
+        except Exception:
+            pass
+
+    def get_logs(self, account_id: Optional[str] = None) -> List[str]:
+        with self._lock:
+            if account_id:
+                return list(self._account_logs.get(account_id, []))
+            return list(self._all_logs)
+
+    def clear_logs(self, account_id: Optional[str] = None) -> None:
+        with self._lock:
+            if account_id:
+                self._account_logs[account_id] = []
+            else:
+                self._all_logs = []
+
+    def log(self, msg: str, account_id: Optional[str] = None) -> None:
+        now = datetime.now()
+        stamp = now.strftime("%H:%M:%S")
+        full_stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+        resolved_acc = str(account_id).strip() if account_id else self._extract_account_id_from_msg(msg)
+        line = f"[{stamp}] {msg}"
+        file_line = f"[{full_stamp}] {msg}\n"
+
+        with self._lock:
+            self._all_logs.append(line)
+            if len(self._all_logs) > 3000:
+                self._all_logs = self._all_logs[-3000:]
+            if resolved_acc:
+                buf = self._account_logs.setdefault(resolved_acc, [])
+                buf.append(line)
+                if len(buf) > 1000:
+                    self._account_logs[resolved_acc] = buf[-1000:]
+
+        # 全体ログファイルへ追記
+        try:
+            os.makedirs(self.log_dir, exist_ok=True)
+            all_log_file = self.get_account_log_file(None, dt=now)
+            with open(all_log_file, "a", encoding="utf-8") as f:
+                f.write(file_line)
+        except Exception:
+            pass
+
+        # アカウント別ログファイルへ追記 (logs/<account_id>/apiai_YYYYMMDD.log)
+        if resolved_acc:
+            try:
+                acc_log_dir = self.get_account_log_dir(resolved_acc)
+                os.makedirs(acc_log_dir, exist_ok=True)
+                acc_log_file = self.get_account_log_file(resolved_acc, dt=now)
+                with open(acc_log_file, "a", encoding="utf-8") as f:
+                    f.write(file_line)
+            except Exception:
+                pass
+
+        if self._on_account_log:
+            try:
+                self._on_account_log(resolved_acc, line)
+            except Exception:
+                pass
         if self._on_log:
             try:
                 self._on_log(line)
@@ -402,6 +523,7 @@ class ApiAiSchedulerEngine:
             for acc_id in self._accounts:
                 if acc_id not in self._states:
                     self._states[acc_id] = self._build_state_from_saved(acc_id)
+                self._preload_account_log_tail(acc_id)
             for old_id in list(self._states.keys()):
                 if old_id not in self._accounts:
                     self._states.pop(old_id, None)
