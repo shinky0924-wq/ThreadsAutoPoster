@@ -174,12 +174,15 @@ def _build_dismiss_modals_js() -> str:
 def _build_snapshot_js() -> str:
     return """
     (() => {
+      const USER_ANCESTOR_SEL = 'user-query, .user-query-container, .query-text, .query-content, [data-message-author-role="user"], [data-testid*="user-message"], [data-test-id*="user"], form, nav, aside, header, footer';
       const SELS = [
         '[data-message-author-role="assistant"] .markdown',
         '[data-message-author-role="assistant"] .prose',
         '[data-message-author-role="assistant"]',
         '[data-content="ai-message"]',
         '.ds-markdown',
+        'model-response message-content .markdown',
+        'model-response message-content',
         '.response-content-markdown',
         '.model-response-text',
         'model-response .markdown',
@@ -200,7 +203,8 @@ def _build_snapshot_js() -> str:
           document.querySelectorAll(s).forEach(el => {
             const role = (el.getAttribute && (el.getAttribute('data-message-author-role') || '').toLowerCase()) || '';
             if (role === 'user') return;
-            if (el.querySelector && el.querySelector('textarea, input')) return;
+            if (el.closest && el.closest(USER_ANCESTOR_SEL)) return;
+            if (el.querySelector && el.querySelector('textarea, input, user-query')) return;
             const t = String(el.innerText || '').trim();
             if (t) selTexts.push(t);
           });
@@ -392,12 +396,20 @@ def _build_extract_response_js(prompt_text: str, before_snap: Dict[str, Any]) ->
       const promptLines = promptFull.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
       const promptLineSet = new Set(promptLines);
       const promptHead = promptLines.find(x => x.length >= 12) || promptFull.slice(0, 40);
+      const normText = (s) => String(s || '').replace(/\\s+/g, '').trim();
+      const promptCompact = normText(promptFull);
+      const isGemini = /(^|\\.)gemini\\.google\\.com$/i.test(window.location.hostname || '');
+
+      const USER_ANCESTOR_SEL = 'user-query, .user-query-container, .query-text, .query-content, model-thoughts, .thoughts-container, [data-message-author-role="user"], [data-testid*="user-message"], [data-test-id*="user"], form, nav, aside, header, footer';
 
       const uiNoise = new Set([
         'copy', 'コピー', 'コピーしました', 'copied', 'regenerate', '再生成',
         'like', 'dislike', 'share', '共有', 'edit', '編集', 'send', '送信',
         'stop', '停止', '中止', 'new chat', '新しいチャット', 'チャット',
         'duck.ai', 'duck.aiの発言', 'duck.ai said', 'geminiの回答', 'gemini の回答',
+        'gemini との会話', 'geminiとの会話', 'gemini の発言', 'geminiの発言', 'gemini said',
+        'conversation with gemini', 'あなたのプロンプト', 'your prompt', 'プロンプトを編集',
+        '思考プロセスを表示', '思考を表示', 'show thinking', 'hide thinking', '回答案を表示', 'その他の回答案',
         'chatgptの発言', 'claudeの回答', 'aiの発言', 'aiの回答', 'アシスタント',
         '思考中', '考え中', '生成中', '検索中', 'thinking', 'generating', 'searching',
         '良い回答', '悪い回答', 'good response', 'bad response', 'ログイン',
@@ -405,6 +417,26 @@ def _build_extract_response_js(prompt_text: str, before_snap: Dict[str, Any]) ->
       ]);
       const disclaimerRe = /すべてのチャットは非公開|aiは間違える可能性|all chats are private|ai can make mistakes|check important info|gemini\\s*は\\s*(?:ai\\s*であり|不正確な)|gemini\\s*can\\s*make\\s*mistakes|double-check\\s*it|生成された回答を再確認|ログインすると、google/i;
       const pendingRe = /^(?:思考中|考え中|生成中|検索中|読み込み中|thinking|generating|searching|loading|please wait)[.。…!！\\s]*$/i;
+      const promptLeakLineRe = /(?:^|\\s)(?:あなたのプロンプト|your\\s+prompt|gemini\\s*との会話|conversation\\s+with\\s+gemini)|\\d+\\s*[.．]\\s*【(?:導入文|あなたの役割|キャラ設定|口調|ターゲット層|ポストの目的|アカウント知識|投稿テーマ|threads向け|cta|今回のポスト条件|ngルール|出力ルール|直近の投稿|出力に含めてはいけない)/i;
+
+      const looksLikePromptEcho = (candidate) => {{
+        const s = String(candidate || '').trim();
+        if (!s) return true;
+        if (promptLeakLineRe.test(s)) return true;
+        const cCompact = normText(s).replace(/[…\\.]{1,3}$/, '');
+        if (cCompact.length >= 24 && promptCompact.length >= 30) {{
+          // 候補の先頭・中盤から32文字ブロックがそのまま送信プロンプト内に含まれていればエコーと判定
+          const probeLen = Math.min(32, cCompact.length);
+          const probes = [
+            cCompact.slice(0, probeLen),
+            cCompact.slice(Math.floor(Math.max(0, cCompact.length - probeLen) / 2), Math.floor(Math.max(0, cCompact.length - probeLen) / 2) + probeLen),
+          ];
+          for (const pr of probes) {{
+            if (pr.length >= 24 && promptCompact.includes(pr)) return true;
+          }}
+        }}
+        return false;
+      }};
 
       const cleanBlock = (raw) => {{
         const lines = String(raw || '').split(/\\r?\\n/).map(x => x.trim());
@@ -419,41 +451,59 @@ def _build_extract_response_js(prompt_text: str, before_snap: Dict[str, Any]) ->
           if (disclaimerRe.test(ln)) continue;
           if (pendingRe.test(ln)) continue;
           if (promptLineSet.has(ln)) continue;
-          if (ln.startsWith('1.【') || ln.startsWith('2.【') || ln.startsWith('3.【')) continue;
+          if (promptLeakLineRe.test(ln)) continue;
+          if (/^\\d+[.．]【/.test(ln)) continue;
           kept.push(ln);
         }}
         return kept.join('\\n').trim();
       }};
 
-      // 生成中インジケータ検出
+      // 生成中インジケータ検出（Geminiの思考・ストリーミング状態も含む）
       const stopBtns = Array.from(document.querySelectorAll(
-        'button[aria-label*="Stop" i], button[aria-label*="停止"], button[aria-label*="中止"], button[data-testid*="stop" i]'
+        'button[aria-label*="Stop" i], button[aria-label*="停止"], button[aria-label*="中止"], button[aria-label*="回答を停止"], button[data-testid*="stop" i], .stop-icon, mat-icon[data-mat-icon-name="stop"]'
       )).filter(b => {{
         const r = b.getBoundingClientRect();
-        return r.width > 10 && r.height > 10 && !b.disabled;
+        return r.width > 8 && r.height > 8 && !b.disabled;
       }});
-      const isGenerating = stopBtns.length > 0;
+      const loadingNodes = isGemini
+        ? Array.from(document.querySelectorAll('bard-avatar[is-loading], .avatar_spinner_animation, model-response [aria-busy="true"], .response-streaming'))
+            .filter(el => {{
+              const r = el.getBoundingClientRect();
+              return r.width > 4 && r.height > 4;
+            }})
+        : [];
+      const isGenerating = stopBtns.length > 0 || loadingNodes.length > 0;
 
-      const SELS = [
-        '[data-message-author-role="assistant"] .markdown',
-        '[data-message-author-role="assistant"] .prose',
-        '[data-message-author-role="assistant"]',
-        '[data-content="ai-message"]',
-        '.ds-markdown',
-        'model-response .markdown',
-        'model-response message-content',
-        'model-response',
-        '.response-content-markdown',
-        '.model-response-text',
-        'message-content',
-        '.message-content',
-        '.markdown-body',
-        '.markdown',
-        '.prose',
-        '[data-testid*="assistant"]',
-        '[data-testid*="response"]',
-        'article'
-      ];
+      const SELS = isGemini
+        ? [
+            'model-response message-content .markdown',
+            'model-response message-content',
+            'model-response .model-response-text',
+            '.response-content-markdown',
+            'model-response .markdown',
+            'model-response'
+          ]
+        : [
+            '[data-message-author-role="assistant"] .markdown',
+            '[data-message-author-role="assistant"] .prose',
+            '[data-message-author-role="assistant"]',
+            '[data-content="ai-message"]',
+            '.ds-markdown',
+            'model-response message-content .markdown',
+            'model-response message-content',
+            'model-response .markdown',
+            'model-response',
+            '.response-content-markdown',
+            '.model-response-text',
+            'message-content',
+            '.message-content',
+            '.markdown-body',
+            '.markdown',
+            '.prose',
+            '[data-testid*="assistant"]',
+            '[data-testid*="response"]',
+            'article'
+          ];
 
       let best = '';
       for (const s of SELS) {{
@@ -463,12 +513,14 @@ def _build_extract_response_js(prompt_text: str, before_snap: Dict[str, Any]) ->
             const el = els[i];
             const role = (el.getAttribute && (el.getAttribute('data-message-author-role') || '').toLowerCase()) || '';
             if (role === 'user') continue;
-            if (el.querySelector && el.querySelector('textarea, input')) continue;
+            if (el.closest && el.closest(USER_ANCESTOR_SEL)) continue;
+            if (el.querySelector && el.querySelector('textarea, input, user-query')) continue;
             const rawTxt = String(el.innerText || '').trim();
             if (!rawTxt || beforeSelSet.has(rawTxt)) continue;
-            if (promptHead && rawTxt.includes(promptHead) && rawTxt.length < promptFull.length + 15) continue;
+            if (promptHead && rawTxt.includes(promptHead) && rawTxt.length < promptFull.length + 40) continue;
+            if (looksLikePromptEcho(rawTxt)) continue;
             const c = cleanBlock(rawTxt);
-            if (c.length >= 12) {{
+            if (c.length >= 12 && !looksLikePromptEcho(c)) {{
               best = c;
               break;
             }}
@@ -477,12 +529,12 @@ def _build_extract_response_js(prompt_text: str, before_snap: Dict[str, Any]) ->
         }} catch (e) {{}}
       }}
 
-      // Fallback: body diff
-      if (!best && document.body) {{
+      // Fallback: body diff（Geminiではユーザープロンプト誤取得防止のため無効化）
+      if (!best && !isGemini && document.body) {{
         const curLines = String(document.body.innerText || '').split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
         const diffLines = curLines.filter(ln => !beforeBodySet.has(ln) && !promptLineSet.has(ln));
         const c = cleanBlock(diffLines.join('\\n'));
-        if (c.length >= 15) best = c;
+        if (c.length >= 15 && !looksLikePromptEcho(c)) best = c;
       }}
 
       return JSON.stringify({{ text: best, isGenerating }});
@@ -886,8 +938,8 @@ def _generate_via_native_cdp(
                     else:
                         last_text = cur_text
                         stable_ticks = 0
-                elif elapsed >= 38.0 and not is_gen:
-                    return False, "", f"{engine} から応答が得られませんでした（38秒無応答）"
+                elif elapsed >= 45.0 and not is_gen:
+                    return False, "", f"{engine} から応答が得られませんでした（45秒無応答）"
 
                 time.sleep(1.3)
 
@@ -1007,7 +1059,7 @@ def _generate_via_playwright(
                             else:
                                 last_text = cur_text
                                 stable = 0
-                        elif elapsed >= 38.0 and not is_gen:
+                        elif elapsed >= 45.0 and not is_gen:
                             return False, "", f"{engine} から応答が得られませんでした"
                         time.sleep(1.3)
 

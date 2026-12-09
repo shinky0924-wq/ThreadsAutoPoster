@@ -32,6 +32,7 @@ from apiai_core.excel_store import (
     load_auto_delete_config,
     mark_apiai_history_deleted,
     migrate_standalone_excel_if_needed,
+    normalize_apiai_excel_styles,
     parse_non_negative_int,
     save_apiai_fields,
     scan_account_excels,
@@ -97,24 +98,35 @@ class ThreadsApiAiApp:
         except Exception:
             pass
 
-    def _load_saved_dir(self) -> str:
+    def _load_app_settings_dict(self) -> Dict[str, str]:
         try:
             if os.path.isfile(SETTINGS_FILE):
                 with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                saved = str(data.get("accounts_dir") or "").strip()
-                if saved and os.path.isdir(saved):
-                    return saved
+                if isinstance(data, dict):
+                    return {str(k): str(v) for k, v in data.items() if v is not None}
         except Exception:
             pass
+        return {}
+
+    def _save_app_settings_updates(self, updates: Dict[str, str]) -> None:
+        try:
+            data = self._load_app_settings_dict()
+            for k, v in updates.items():
+                data[str(k)] = str(v)
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _load_saved_dir(self) -> str:
+        saved = str(self._load_app_settings_dict().get("accounts_dir") or "").strip()
+        if saved and os.path.isdir(saved):
+            return saved
         return DEFAULT_ACCOUNTS_DIR
 
     def _save_dir(self, folder: str) -> None:
-        try:
-            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"accounts_dir": folder}, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        self._save_app_settings_updates({"accounts_dir": folder})
 
     def _setup_style(self) -> None:
         self.root.configure(bg="#0f172a")
@@ -371,6 +383,7 @@ class ThreadsApiAiApp:
         h_bar = ttk.Frame(parent, style="Card.TFrame")
         h_bar.pack(fill=tk.X, pady=(0, 8))
         ttk.Button(h_bar, text="🗑 選択投稿を公式APIで削除", style="Danger.TButton", command=self._on_delete_selected_post).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(h_bar, text="🔁 削除不可・失敗を再チェックして再削除", style="Accent.TButton", command=self._on_recheck_failed_deletes).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(h_bar, text="🧹 自動削除条件をチェックして今すぐ削除", command=self._on_run_autodelete_now).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(h_bar, text="⏱ 削除待機リセット → 即時削除", style="Warn.TButton", command=self._on_reset_delete_wait).pack(side=tk.LEFT)
 
@@ -378,9 +391,9 @@ class ThreadsApiAiApp:
         self.hist_tree = ttk.Treeview(parent, columns=cols, show="headings", selectmode="browse", height=8)
         for cid, title, w in [
             ("theme", "選択テーマ", 145),
-            ("text", "生成されたポスト文章", 280),
+            ("text", "生成されたポスト文章", 250),
             ("media_id", "Threads投稿ID", 130),
-            ("status", "状態", 66),
+            ("status", "状態", 112),
             ("posted_at", "投稿完了日時", 130),
             ("sched_del", "削除予定時刻", 130),
             ("done_del", "削除完了時刻", 130),
@@ -535,6 +548,7 @@ class ThreadsApiAiApp:
                 migrated, mig_msg = migrate_standalone_excel_if_needed(path)
                 if migrated and mig_msg:
                     self.scheduler.log(f"[{acc_id}] {mig_msg}")
+                normalize_apiai_excel_styles(path)
                 cfg = load_apiai_config(path, acc_id)
                 del_cfg = load_auto_delete_config(path)
                 self.account_configs[acc_id] = cfg
@@ -644,13 +658,15 @@ class ThreadsApiAiApp:
             next_theme_s = next_theme_s[:35] + "…"
         tok_s = self.scheduler.get_token_refresh_summary(acc_id, cfg)
         win_s = "ON" if cfg.use_ai_window else "OFF"
+        failed_list = self.scheduler.get_failed_deletes_for_account(acc_id, cfg=cfg)
+        failed_s = f"  ｜  削除不可/失敗: {len(failed_list)}件" if failed_list else ""
         safety_line = ""
         if self.scheduler.is_safety_paused(acc_id):
             st = self.scheduler.get_state(acc_id)
             until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
             safety_line = f"\n🛡 安全停止クールダウン中（解除予定: {until_s} / 理由: {st.safety_pause_reason[:70]}）"
         self.detail_status_var.set(
-            f"本日: {cap_s}  ｜  次回投稿: {next_post_s}  ｜  削除待機({del_cnt}件): {next_del_s}  ｜  次回テーマ: {next_theme_s}\n"
+            f"本日: {cap_s}  ｜  次回投稿: {next_post_s}  ｜  削除待機({del_cnt}件): {next_del_s}{failed_s}  ｜  次回テーマ: {next_theme_s}\n"
             f"AIウィンドウ: {win_s}  ｜  失敗時リトライ: {cfg.ai_retry_count}回  ｜  {tok_s}{safety_line}"
         )
 
@@ -807,13 +823,24 @@ class ThreadsApiAiApp:
         }
         ok, msg = save_apiai_fields(path, updates)
         if ok:
-            if prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token:
+            token_changed = bool(prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token)
+            if token_changed:
                 st = self.scheduler.get_state(acc_id)
                 if st.safety_pause_category in ("auth", "permission", "retry_limit"):
                     self.scheduler.clear_safety_pause(acc_id, manual=False, note="新しいアクセストークン保存")
             self.reload_accounts()
             self.scheduler.log(f"[{acc_id}] 設定をExcelへ保存しました")
-            messagebox.showinfo("保存完了", f"{acc_id} の設定をExcelへ保存しました。")
+            extra_hint = ""
+            if token_changed:
+                new_cfg = self.account_configs.get(acc_id)
+                failed_after = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=new_cfg)
+                if failed_after:
+                    extra_hint = (
+                        f"\n\n※過去に削除不可・失敗となった投稿が {len(failed_after)} 件あります。"
+                        "\n「投稿履歴 & 公式API削除」タブの『🔁 削除不可・失敗を再チェックして再削除』から再実行できます。"
+                    )
+                    self.scheduler.log(f"[{acc_id}] トークン更新を検知: 過去の削除不可・失敗 {len(failed_after)}件 は履歴タブから再削除できます")
+            messagebox.showinfo("保存完了", f"{acc_id} の設定をExcelへ保存しました。{extra_hint}")
         else:
             messagebox.showerror("保存失敗", msg)
 
@@ -948,9 +975,20 @@ class ThreadsApiAiApp:
         if not pair:
             return
         acc_id, path = pair
+        cfg = self.account_configs.get(acc_id)
         del_cfg = self.account_del_configs.get(acc_id)
         _, pending_cnt = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg)
         if pending_cnt == 0:
+            failed_items = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=cfg)
+            if failed_items:
+                if messagebox.askyesno(
+                    "削除不可・失敗の再チェック確認",
+                    f"アカウント「{acc_id}」に通常の削除待機はありませんが、\n"
+                    f"過去に『削除不可・削除失敗』となった投稿が {len(failed_items)} 件あります。\n\n"
+                    f"これらを再チェックしてThreads公式APIで再削除しますか？",
+                ):
+                    self._run_recheck_failed_deletes_worker(acc_id, path)
+                return
             messagebox.showinfo("削除対象なし", f"アカウント「{acc_id}」に削除待機中の投稿はありません。")
             return
         note = ""
@@ -1067,7 +1105,7 @@ class ThreadsApiAiApp:
             return
 
         cfg = self.account_configs.get(acc_id)
-        tok = cfg.access_token if cfg else ""
+        tok = str(self.vars["access_token"].get()).strip() or (cfg.access_token if cfg else "")
 
         def worker():
             ok, err = ThreadsApiClient.delete_post(tok, media_id)
@@ -1083,6 +1121,43 @@ class ThreadsApiAiApp:
                 self.root.after(0, lambda: (self.reload_accounts(), messagebox.showerror("削除失敗", err)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _run_recheck_failed_deletes_worker(self, acc_id: str, path: str) -> None:
+        def worker():
+            cnt, msg = self.scheduler.recheck_skipped_deletes_for_account(acc_id, path, include_not_found=True)
+            self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("再チェック・再削除完了", msg)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_recheck_failed_deletes(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        cfg = self.account_configs.get(acc_id)
+        failed_items = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=cfg)
+        if not failed_items:
+            messagebox.showinfo(
+                "再チェック対象なし",
+                f"アカウント「{acc_id}」に『削除不可(権限)』『削除失敗』などの投稿はありません。",
+            )
+            return
+
+        counts: Dict[str, int] = {}
+        for item in failed_items:
+            st_lbl = str(item.get("status") or "削除不可")
+            counts[st_lbl] = counts.get(st_lbl, 0) + 1
+        breakdown = "\n".join(f"・{k}: {v}件" for k, v in counts.items())
+
+        if not messagebox.askyesno(
+            "削除不可・失敗の再チェック＆再削除",
+            f"アカウント「{acc_id}」の削除不可・失敗投稿（計 {len(failed_items)} 件）を再チェックして再削除しますか？\n\n"
+            f"{breakdown}\n\n"
+            f"※権限エラー(code=10)が解消していない場合は、最初の1件で自動中断し無駄なAPI呼び出しを防ぎます。",
+        ):
+            return
+
+        self._run_recheck_failed_deletes_worker(acc_id, path)
 
     def _on_run_autodelete_now(self) -> None:
         pair = self._get_selected_pair()

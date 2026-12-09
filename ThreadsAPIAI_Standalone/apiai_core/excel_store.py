@@ -585,6 +585,372 @@ def load_apiai_config(excel_path: str, account_id: str = "") -> ApiAiAccountConf
         wb.close()
 
 
+def _style_apilog_row(ws_log, r_idx: int) -> None:
+    """ログシートの1行分のフォント・背景色・罫線・配置・行高さを固定スタイルに揃える"""
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center_cols = (1, 4, 5, 7, 8)
+    row_bg = "FFFFFF" if r_idx % 2 == 0 else "F8FAFC"
+
+    theme_v = _norm(ws_log.cell(row=r_idx, column=2).value)
+    txt_v = _norm(ws_log.cell(row=r_idx, column=3).value)
+    mid_v = _norm(ws_log.cell(row=r_idx, column=4).value)
+    st_v = _norm(ws_log.cell(row=r_idx, column=5).value)
+    dt_v = _norm(ws_log.cell(row=r_idx, column=6).value)
+    has_data = any([theme_v, txt_v, mid_v, dt_v])
+
+    if not has_data:
+        # 削除・切り抜き後の空行に残ったステータス色やフォント崩れをリセットして固定化
+        for c_idx in range(1, 9):
+            c = ws_log.cell(row=r_idx, column=c_idx)
+            c.border = border
+            c.fill = PatternFill("solid", fgColor="F1F5F9" if c_idx == 1 else row_bg)
+            c.font = Font(name="Meiryo UI", size=9, bold=(c_idx == 1), color="475569" if c_idx == 1 else "1E293B")
+            c.alignment = Alignment(
+                horizontal="center" if c_idx in center_cols else "left",
+                vertical="center",
+                wrap_text=True,
+            )
+        ws_log.row_dimensions[r_idx].height = 24
+        return
+
+    is_posted = st_v == "投稿済"
+    is_deleted = "削除済" in st_v
+    is_warn = any(k in st_v for k in ("削除不可", "削除失敗", "エラー", "失敗"))
+
+    for c_idx in range(1, 9):
+        c = ws_log.cell(row=r_idx, column=c_idx)
+        c.border = border
+        c.alignment = Alignment(
+            horizontal="center" if c_idx in center_cols else "left",
+            vertical="center",
+            wrap_text=True,
+        )
+        if c_idx == 1:
+            c.fill = PatternFill("solid", fgColor="F1F5F9")
+            c.font = Font(name="Meiryo UI", size=9, bold=True, color="1F2937")
+        elif c_idx == 5:
+            if is_posted:
+                c.fill = PatternFill("solid", fgColor="DCFCE7")
+                c.font = Font(name="Meiryo UI", size=9, bold=True, color="166534")
+            elif is_deleted:
+                c.fill = PatternFill("solid", fgColor="F1F5F9")
+                c.font = Font(name="Meiryo UI", size=9, bold=True, color="64748B")
+            elif is_warn:
+                c.fill = PatternFill("solid", fgColor="FEF3C7")
+                c.font = Font(name="Meiryo UI", size=9, bold=True, color="92400E")
+            else:
+                c.fill = PatternFill("solid", fgColor="F1F5F9")
+                c.font = Font(name="Meiryo UI", size=9, bold=True, color="1F2937")
+        elif c_idx == 8:
+            c.fill = PatternFill("solid", fgColor=row_bg)
+            c8_color = "475569" if is_deleted else ("92400E" if is_warn else "1F2937")
+            c.font = Font(name="Meiryo UI", size=9, color=c8_color)
+        else:
+            c.fill = PatternFill("solid", fgColor=row_bg)
+            c.font = Font(name="Meiryo UI", size=9, color="1F2937")
+    ws_log.row_dimensions[r_idx].height = 36
+
+
+def _enforce_apilog_sheet_styles(ws_log) -> None:
+    """ログシート全体のヘッダー・列幅・各行のフォント/色/罫線を固定スタイルで統一する"""
+    c1_hdr = _norm(ws_log.cell(row=1, column=1).value).upper()
+    c2_hdr = _norm(ws_log.cell(row=1, column=2).value)
+    if c1_hdr and not (c1_hdr == "ID" and ("テーマ" in c2_hdr or not c2_hdr)):
+        return
+
+    ws_log.views.sheetView[0].showGridLines = True
+    ws_log.freeze_panes = "A2"
+    for col, w in [("A", 14), ("B", 28), ("C", 52), ("D", 28), ("E", 16), ("F", 38), ("G", 20), ("H", 20)]:
+        ws_log.column_dimensions[col].width = w
+
+    indigo_hdr = PatternFill("solid", fgColor="312E81")
+    white_bold = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+    hdr_thin = Side(style="thin", color="1E1B4B")
+    hdr_border = Border(left=hdr_thin, right=hdr_thin, top=hdr_thin, bottom=hdr_thin)
+
+    ws_log.row_dimensions[1].height = 28
+    for i, lbl in enumerate(APILOG_HEADERS, 1):
+        c = ws_log.cell(row=1, column=i)
+        if not _norm(c.value):
+            c.value = lbl
+        c.fill = indigo_hdr
+        c.font = white_bold
+        c.border = hdr_border
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    last_row = max(ws_log.max_row, 21)
+    for r_idx in range(2, last_row + 1):
+        _style_apilog_row(ws_log, r_idx)
+
+
+def _enforce_account_settings_styles(ws) -> None:
+    """アカウント設定シート（横型レイアウト）のフォント・背景色・罫線・配置を固定スタイルに保つ"""
+    a1 = _norm(ws["A1"].value)
+    if not (("実行時間" in a1) or (_norm(ws["A3"].value) == "AIエンジン")):
+        return
+
+    ws.views.sheetView[0].showGridLines = True
+    ws.freeze_panes = "A3"
+    for col, w in [("A", 28), ("B", 28), ("C", 38), ("D", 24), ("E", 34), ("F", 24), ("G", 24)]:
+        ws.column_dimensions[col].width = w
+
+    thin = Side(style="thin", color="CBD5E1")
+    dashed = Side(style="dashed", color="94A3B8")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    dashed_border = Border(left=dashed, right=dashed, top=dashed, bottom=dashed)
+
+    purple_hdr = PatternFill("solid", fgColor="4C1D95")
+    purple_val = PatternFill("solid", fgColor="F5F3FF")
+    navy_hdr = PatternFill("solid", fgColor="1E1B4B")
+    teal_hdr = PatternFill("solid", fgColor="0F766E")
+    teal_val = PatternFill("solid", fgColor="F0FDFA")
+    white_bold = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+
+    ws.row_dimensions[1].height = 28
+    ws.row_dimensions[2].height = 34
+    max_r1 = 7 if _norm(ws["G1"].value) else (6 if _norm(ws["F1"].value) else 5)
+    for i in range(1, max_r1 + 1):
+        c1 = ws.cell(row=1, column=i)
+        c1.fill = teal_hdr if i == 7 else purple_hdr
+        c1.font = white_bold
+        c1.border = border
+        c1.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        c2 = ws.cell(row=2, column=i)
+        c2.border = border
+        if i == 4:
+            is_on = _is_enabled_str(c2.value)
+            c2.fill = PatternFill("solid", fgColor="DCFCE7" if is_on else "FEE2E2")
+            c2.font = Font(name="Meiryo UI", size=10, bold=True, color="166534" if is_on else "991B1B")
+        elif i == 7:
+            c2.fill = teal_val
+            c2.font = Font(name="Meiryo UI", size=10, bold=True, color="115E59")
+        else:
+            c2.fill = purple_val
+            c2.font = Font(name="Meiryo UI", size=10, bold=(i != 5), color="3B0764")
+        c2.alignment = Alignment(horizontal="left" if i == 5 else "center", vertical="center", wrap_text=True)
+
+    ws.row_dimensions[3].height = 32
+    ws.row_dimensions[4].height = 30
+    max_r3 = 6 if _norm(ws["F3"].value) else 5
+    for i in range(1, max_r3 + 1):
+        c3 = ws.cell(row=3, column=i)
+        c3.fill = navy_hdr
+        c3.font = white_bold
+        c3.border = border
+        c3.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        c4 = ws.cell(row=4, column=i)
+        c4.border = border
+        if i == 4:
+            win_on = _is_enabled_str(c4.value)
+            c4.fill = PatternFill("solid", fgColor="DCFCE7" if win_on else "F1F5F9")
+            c4.font = Font(name="Meiryo UI", size=10, bold=True, color="166534" if win_on else "475569")
+        else:
+            c4.fill = PatternFill("solid", fgColor="FFFFFF")
+            c4.font = Font(name="Meiryo UI", size=10, bold=(i in (1, 6)), color="1E3A8A" if i in (1, 6) else "111827")
+        c4.alignment = Alignment(horizontal="left" if i == 5 else "center", vertical="center", wrap_text=True)
+
+    ws.row_dimensions[5].height = 34
+    ws.row_dimensions[6].height = 24
+    for r in (5, 6):
+        c = ws.cell(row=r, column=1)
+        c.fill = PatternFill("solid", fgColor="FAF9FF")
+        c.font = Font(name="Meiryo UI", size=9, bold=(r == 5), color="312E81")
+        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        for col in range(1, 7):
+            ws.cell(row=r, column=col).border = dashed_border
+
+    ws.row_dimensions[7].height = 28
+    ws.row_dimensions[8].height = 30
+    for i in range(1, 6):
+        c7 = ws.cell(row=7, column=i)
+        c7.fill = teal_hdr
+        c7.font = white_bold
+        c7.border = border
+        c7.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        c8 = ws.cell(row=8, column=i)
+        c8.fill = teal_val
+        c8.border = border
+        c8.font = Font(name="Meiryo UI", size=10, bold=(i == 1), color="115E59")
+        c8.alignment = Alignment(horizontal="center" if i in (2, 4) else "left", vertical="center", wrap_text=True)
+        if i == 2:
+            c8.number_format = "@"
+
+    ws.row_dimensions[9].height = 28
+    ws["A9"].fill = teal_hdr
+    ws["A9"].font = white_bold
+    ws["A9"].alignment = Alignment(horizontal="left", vertical="center")
+    ws["B9"].fill = teal_val
+    ws["B9"].font = Font(name="Meiryo UI", size=10, color="115E59")
+    ws["B9"].alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws["D9"].font = Font(name="Meiryo UI", size=9, color="475569")
+    ws["D9"].alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    for col in range(1, 6):
+        ws.cell(row=9, column=col).border = border
+
+
+def _enforce_ai_prompt_styles(ws) -> None:
+    """AIプロンプトシートのフォント・背景色・罫線を固定スタイルに保つ"""
+    if not _norm(ws.cell(row=1, column=1).value):
+        return
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    indigo_hdr = PatternFill("solid", fgColor="312E81")
+    white_bold = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+    ws.row_dimensions[1].height = 28
+    for c_idx in range(1, 4):
+        c = ws.cell(row=1, column=c_idx)
+        c.fill = indigo_hdr
+        c.font = white_bold
+        c.border = border
+        c.alignment = Alignment(horizontal="left", vertical="center")
+    bg_map = {lbl: hex_bg for lbl, _, _, hex_bg in PROMPT_DEFAULTS}
+    for r_idx in range(2, ws.max_row + 1):
+        lbl = _norm(ws.cell(row=r_idx, column=1).value)
+        val = _norm(ws.cell(row=r_idx, column=2).value)
+        desc = _norm(ws.cell(row=r_idx, column=3).value)
+        if not any([lbl, val, desc]):
+            continue
+        hex_bg = bg_map.get(lbl, "F1F5F9")
+        c1 = ws.cell(row=r_idx, column=1)
+        c1.fill = PatternFill("solid", fgColor=hex_bg)
+        c1.font = Font(name="Meiryo UI", size=10, bold=True, color="111827")
+        c1.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+        c1.border = border
+        c2 = ws.cell(row=r_idx, column=2)
+        c2.fill = PatternFill("solid", fgColor="FFFFFF")
+        c2.font = Font(name="Meiryo UI", size=10, color="111827")
+        c2.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+        c2.border = border
+        c3 = ws.cell(row=r_idx, column=3)
+        c3.fill = PatternFill("solid", fgColor="F8FAFC")
+        c3.font = Font(name="Meiryo UI", size=9, color="475569")
+        c3.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+        c3.border = border
+
+
+def _enforce_ng_sheet_styles(ws) -> None:
+    """出力NGワードシートのフォント・背景色・罫線を固定スタイルに保つ"""
+    if not _norm(ws.cell(row=1, column=1).value):
+        return
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_fill = PatternFill("solid", fgColor="8B1A1A")
+    hdr_font = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+    ws.row_dimensions[1].height = 28
+    for c_idx in range(1, 4):
+        c = ws.cell(row=1, column=c_idx)
+        c.fill = hdr_fill
+        c.font = hdr_font
+        c.border = border
+        c.alignment = Alignment(horizontal="center" if c_idx == 2 else "left", vertical="center")
+    for r_idx in range(2, max(ws.max_row, 10) + 1):
+        has_any = any(_norm(ws.cell(row=r_idx, column=ci).value) for ci in range(1, 4))
+        ws.row_dimensions[r_idx].height = 24
+        for c_idx in range(1, 4):
+            c = ws.cell(row=r_idx, column=c_idx)
+            c.border = border
+            c.fill = PatternFill("solid", fgColor="FFF5F5" if (c_idx == 1 and has_any) else "FFFFFF")
+            c.font = Font(name="Meiryo UI", size=10, bold=(c_idx <= 2 and has_any), color="111827")
+            c.alignment = Alignment(horizontal="center" if c_idx == 2 else "left", vertical="center")
+
+
+def _enforce_auto_delete_styles(ws) -> None:
+    """自動削除設定シート（7列横型テーブル）のフォント・背景色・罫線を固定スタイルに保つ"""
+    if "自動削除" not in _norm(ws.cell(row=1, column=1).value):
+        return
+    hdr_colors = ["2C4454", "2C4454", "A61C3C", "0F766E", "0F766E", "0369A1", "B45309"]
+    hdr_font = Font(name="Meiryo UI", size=10, bold=True, color="FFFFFF")
+    thin = Side(style="thin", color="CBD5E1")
+    hdr_thin = Side(style="thin", color="1E293B")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    hdr_border = Border(left=hdr_thin, right=hdr_thin, top=hdr_thin, bottom=hdr_thin)
+    ws.row_dimensions[1].height = 30
+    for idx, hex_bg in enumerate(hdr_colors, 1):
+        c = ws.cell(row=1, column=idx)
+        c.fill = PatternFill("solid", fgColor=hex_bg)
+        c.font = hdr_font
+        c.border = hdr_border
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for r_idx in range(2, ws.max_row + 1):
+        if not any(_norm(ws.cell(row=r_idx, column=ci).value) for ci in range(1, 8)):
+            continue
+        ws.row_dimensions[r_idx].height = 34
+        for c_idx in range(1, 8):
+            c = ws.cell(row=r_idx, column=c_idx)
+            c.border = border
+            if c_idx == 1:
+                c.fill = PatternFill("solid", fgColor="F1F5F9")
+                c.font = Font(name="Meiryo UI", size=10, bold=True, color="0F172A")
+                c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            elif c_idx == 2:
+                c.fill = PatternFill("solid", fgColor="FFFFFF")
+                c.font = Font(name="Meiryo UI", size=9, color="334155")
+                c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            elif c_idx == 3:
+                is_on = _is_enabled_str(c.value)
+                c.fill = PatternFill("solid", fgColor="DCFCE7" if is_on else "FEE2E2")
+                c.font = Font(name="Meiryo UI", size=10, bold=True, color="166534" if is_on else "991B1B")
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            elif 4 <= c_idx <= 6:
+                c.fill = PatternFill("solid", fgColor="F0FDFA")
+                c.font = Font(name="Meiryo UI", size=10, bold=True, color="0F766E")
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                c.fill = PatternFill("solid", fgColor="FEF3C7")
+                c.font = Font(name="Meiryo UI", size=10, bold=True, color="92400E")
+                c.alignment = Alignment(horizontal="center", vertical="center")
+
+
+def _enforce_workbook_fixed_styles(wb) -> None:
+    """ワークブック内の全標準シート（アカウント設定・AIプロンプト・出力NGワード・自動削除設定・ログ）のフォント・色・罫線を固定スタイルに保つ"""
+    settings_name = _find_settings_sheet(wb)
+    if settings_name:
+        _enforce_account_settings_styles(wb[settings_name])
+    log_name = _find_log_sheet(wb)
+    if log_name:
+        _enforce_apilog_sheet_styles(wb[log_name])
+    if not _is_full_integrated_workbook(wb):
+        prompt_name = _find_prompt_sheet(wb)
+        if prompt_name:
+            _enforce_ai_prompt_styles(wb[prompt_name])
+        ng_name = _find_ng_sheet(wb)
+        if ng_name:
+            _enforce_ng_sheet_styles(wb[ng_name])
+        del_name = next((s for s in wb.sheetnames if _is_auto_delete_sheet(s)), None)
+        if del_name:
+            _enforce_auto_delete_styles(wb[del_name])
+
+
+def normalize_apiai_excel_styles(excel_path: str) -> bool:
+    """
+    手動での行削除・切り抜き・貼り付け後にフォントや色が崩れたExcelの書式を
+    データを一切変更せず固定スタイル（Meiryo UI・色・罫線・行高さ）へ戻す。
+    Excelが開かれている場合は安全にスキップする。
+    """
+    if not HAS_OPENPYXL or not os.path.isfile(excel_path):
+        return False
+    try:
+        wb = openpyxl.load_workbook(excel_path)
+    except Exception:
+        return False
+    try:
+        if not _find_settings_sheet(wb) and not _find_log_sheet(wb):
+            return False
+        _enforce_workbook_fixed_styles(wb)
+        wb.save(excel_path)
+        return True
+    except PermissionError:
+        return False
+    except Exception:
+        return False
+    finally:
+        wb.close()
+
+
 def _write_apilog_row(
     ws_log,
     target_row: int,
@@ -596,42 +962,26 @@ def _write_apilog_row(
     scheduled_delete_at: str,
     deleted_at: str,
 ) -> None:
-    thin = Side(style="thin", color="CBD5E1")
-    border = Border(left=thin, right=thin, top=thin, bottom=thin)
     row_id = f"API-{target_row - 1:03d}"
     vals = [row_id, selected_theme, text[:500], id_eng, status, dt_link, scheduled_delete_at, deleted_at]
-    center_cols = (1, 4, 5, 7, 8)
     for idx, v in enumerate(vals, 1):
-        c = ws_log.cell(row=target_row, column=idx, value=v)
-        c.border = border
-        c.font = Font(
-            name="Meiryo UI",
-            size=9,
-            bold=(idx in (1, 5)),
-            color="166534" if idx == 5 and status == "投稿済" else ("64748B" if idx == 5 and "削除済" in status else "1F2937"),
-        )
-        c.alignment = Alignment(horizontal="center" if idx in center_cols else "left", vertical="center", wrap_text=True)
-        if idx == 1:
-            c.fill = PatternFill("solid", fgColor="F1F5F9")
-        elif idx == 5:
-            c.fill = PatternFill("solid", fgColor="DCFCE7" if status == "投稿済" else "F1F5F9")
-        else:
-            c.fill = PatternFill("solid", fgColor="FFFFFF" if target_row % 2 == 0 else "F8FAFC")
-    ws_log.row_dimensions[target_row].height = 36
+        ws_log.cell(row=target_row, column=idx, value=v)
+    _style_apilog_row(ws_log, target_row)
 
 
 def _find_next_empty_apilog_row(ws_log) -> int:
-    target_row = 2
-    while target_row <= ws_log.max_row:
+    """最後のデータ行の直下を返す（手動削除・切り抜き・移動後も末尾へ順番通りに追記する）"""
+    last_data_row = 1
+    for r in range(ws_log.max_row, 1, -1):
         if (
-            not _norm(ws_log.cell(row=target_row, column=1).value)
-            and not _norm(ws_log.cell(row=target_row, column=2).value)
-            and not _norm(ws_log.cell(row=target_row, column=3).value)
-            and not _norm(ws_log.cell(row=target_row, column=4).value)
+            _norm(ws_log.cell(row=r, column=2).value)
+            or _norm(ws_log.cell(row=r, column=3).value)
+            or _norm(ws_log.cell(row=r, column=4).value)
+            or _norm(ws_log.cell(row=r, column=6).value)
         ):
+            last_data_row = r
             break
-        target_row += 1
-    return target_row
+    return last_data_row + 1
 
 
 def _strip_rows_from(ws, del_start: int) -> None:
@@ -1033,6 +1383,7 @@ def save_apiai_fields(excel_path: str, updates: Dict[str, object]) -> Tuple[bool
                 elif "APIキー" in k and "ai_api_key_or_url" in updates:
                     ws.cell(row=r, column=2).value = str(updates["ai_api_key_or_url"] or "")
 
+        _enforce_workbook_fixed_styles(wb)
         wb.save(excel_path)
         return True, "Excelへ保存しました"
     except PermissionError:
@@ -1074,6 +1425,7 @@ def append_apiai_history(
             scheduled_delete_at=scheduled_delete_at,
             deleted_at=deleted_at,
         )
+        _enforce_workbook_fixed_styles(wb)
         wb.save(excel_path)
         return True, ""
     except PermissionError:
@@ -1104,6 +1456,7 @@ def mark_apiai_history_deleted(excel_path: str, media_id: str, deleted_at: str =
                 cd.font = Font(name="Meiryo UI", size=9, color="475569")
                 updated = True
         if updated:
+            _enforce_workbook_fixed_styles(wb)
             wb.save(excel_path)
         return updated, "" if updated else "対象の投稿IDがログシートに見つかりませんでした"
     except PermissionError:
@@ -1140,6 +1493,7 @@ def mark_apiai_history_delete_skipped(
                     cd.font = Font(name="Meiryo UI", size=9, color="92400E")
                 updated = True
         if updated:
+            _enforce_workbook_fixed_styles(wb)
             wb.save(excel_path)
         return updated, "" if updated else "対象の投稿IDがログシートに見つかりませんでした"
     except PermissionError:
@@ -1182,6 +1536,7 @@ def update_apiai_history_scheduled_delete(
                 cs.font = Font(name="Meiryo UI", size=9, color="1F2937")
                 updated = True
         if updated:
+            _enforce_workbook_fixed_styles(wb)
             wb.save(excel_path)
         return updated, ""
     except PermissionError:

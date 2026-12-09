@@ -10,11 +10,18 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 THREADS_GRAPH_BASE = "https://graph.threads.net/v1.0"
 THREADS_AUTH_BASE = "https://graph.threads.net"
+THREADS_OAUTH_AUTHORIZE_URL = "https://threads.net/oauth/authorize"
+DEFAULT_THREADS_OAUTH_SCOPES = (
+    "threads_basic",
+    "threads_content_publish",
+    "threads_delete",
+)
+DEFAULT_OAUTH_REDIRECT_URI = "https://oauth.pstmn.io/v1/callback"
 
 
 def _parse_meta_error(exc: Exception) -> str:
@@ -444,3 +451,166 @@ class ThreadsApiClient:
                 "access_token": tok,
             },
         )
+
+    @staticmethod
+    def build_oauth_authorize_url(
+        app_id: str,
+        redirect_uri: str = DEFAULT_OAUTH_REDIRECT_URI,
+        scopes: Optional[Sequence[str]] = None,
+    ) -> str:
+        """
+        threads_delete を明示した Meta公式 Threads OAuth 認可URLを生成する。
+        (Meta Developerの「ユーザートークンジェネレーター」では threads_delete が付与されない場合があるため)
+        """
+        cid = str(app_id or "").strip()
+        redir = str(redirect_uri or DEFAULT_OAUTH_REDIRECT_URI).strip()
+        scope_list: List[str] = [str(s).strip() for s in (scopes or DEFAULT_THREADS_OAUTH_SCOPES) if str(s).strip()]
+        if not scope_list:
+            scope_list = list(DEFAULT_THREADS_OAUTH_SCOPES)
+        query = urllib.parse.urlencode(
+            {
+                "client_id": cid,
+                "redirect_uri": redir,
+                "scope": ",".join(scope_list),
+                "response_type": "code",
+            }
+        )
+        return f"{THREADS_OAUTH_AUTHORIZE_URL}?{query}"
+
+    @staticmethod
+    def extract_oauth_code(pasted_url_or_code: str) -> Tuple[str, str]:
+        """
+        リダイレクト後のURL全体 (https://.../?code=AQ...#_) または code 単体から
+        末尾の #_ を取り除いた純粋な認可コードを抽出する。
+        Returns: (code, error_msg)
+        """
+        raw = str(pasted_url_or_code or "").strip()
+        if not raw:
+            return "", "リダイレクト後のURL（または認可コード）が未入力です"
+
+        # 改行や余計な引用符を除去
+        raw = raw.splitlines()[0].strip().strip('"').strip("'")
+
+        if "://" in raw or "code=" in raw or "error=" in raw:
+            parsed = urllib.parse.urlparse(raw if "://" in raw else f"https://dummy.local/?{raw.lstrip('?')}")
+            qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=False)
+            if qs.get("error"):
+                err_name = str(qs["error"][0]).strip()
+                err_desc = str((qs.get("error_description") or qs.get("error_reason") or [""])[0]).strip()
+                detail = f"{err_name}: {err_desc}" if err_desc else err_name
+                return "", f"Threads認可画面でエラーが返されました ({detail})"
+            if qs.get("code"):
+                code = str(qs["code"][0]).strip()
+                if "#" in code:
+                    code = code.split("#", 1)[0].strip()
+                if code.endswith("#_"):
+                    code = code[:-2].strip()
+                if code:
+                    return code, ""
+            return "", "貼り付けたURLから `code=` パラメータが見つかりませんでした。許可後に切り替わったブラウザのアドレスバーURL全体を貼り付けてください。"
+
+        # code単体が貼り付けられた場合
+        code = raw
+        if "#" in code:
+            code = code.split("#", 1)[0].strip()
+        if code.endswith("#_"):
+            code = code[:-2].strip()
+        if not code:
+            return "", "認可コードが空です"
+        return code, ""
+
+    @staticmethod
+    def exchange_code_for_short_token(
+        app_id: str,
+        app_secret: str,
+        redirect_uri: str,
+        code: str,
+    ) -> Tuple[bool, Dict[str, Any], str]:
+        cid = str(app_id or "").strip()
+        sec = str(app_secret or "").strip()
+        redir = str(redirect_uri or "").strip()
+        clean_code = str(code or "").strip()
+        if "#" in clean_code:
+            clean_code = clean_code.split("#", 1)[0].strip()
+        if not cid or not sec or not redir or not clean_code:
+            return False, {}, "Threads App ID / Threads App Secret / リダイレクトURL / 認可コードのすべてが必要です"
+        ok, data, err = _http_json(
+            "POST",
+            f"{THREADS_AUTH_BASE}/oauth/access_token",
+            {
+                "client_id": cid,
+                "client_secret": sec,
+                "grant_type": "authorization_code",
+                "redirect_uri": redir,
+                "code": clean_code,
+            },
+        )
+        if not ok:
+            low = err.lower()
+            extra = ""
+            if "redirect_uri" in low or "redirect uri" in low:
+                extra = "（Meta管理画面の『リダイレクトコールバックURL』と完全一致しているか確認してください）"
+            elif "code" in low and ("expired" in low or "used" in low or "invalid" in low or "verification" in low):
+                extra = "（認可コードは1回限り・短時間で失効します。もう一度『ブラウザで認可画面を開く』からやり直してください）"
+            elif "client_secret" in low or "app secret" in low or "client_id" in low or "invalid_client" in low:
+                extra = "（FacebookのアプリID/シークレットではなく、ユースケース『Threads APIにアクセス』＞『設定』内にある『ThreadsアプリID』『Threadsアプリシークレット』を入力してください）"
+            return False, {}, f"{err}{extra}"
+        return True, data, ""
+
+    @classmethod
+    def issue_long_lived_token_from_code(
+        cls,
+        app_id: str,
+        app_secret: str,
+        redirect_uri: str,
+        pasted_url_or_code: str,
+    ) -> Tuple[bool, Dict[str, Any], str]:
+        """
+        OAuth認可コード（またはリダイレクトURL全体）から、
+        1) 短期トークン取得 -> 2) 長期トークン(60日)へ自動変換 -> 3) /me でユーザー情報取得
+        を一括実行する。
+        """
+        code, code_err = cls.extract_oauth_code(pasted_url_or_code)
+        if code_err or not code:
+            return False, {}, code_err or "認可コードの抽出に失敗しました"
+
+        ok_s, s_data, s_err = cls.exchange_code_for_short_token(app_id, app_secret, redirect_uri, code)
+        if not ok_s or not s_data.get("access_token"):
+            return False, {}, s_err or "短期アクセストークンの取得に失敗しました"
+
+        short_tok = str(s_data["access_token"]).strip()
+        uid = str(s_data.get("user_id") or "").strip()
+
+        final_tok = short_tok
+        is_long_lived = False
+        expires_in = 3600
+        warning = ""
+
+        ok_l, l_data, l_err = cls.exchange_short_to_long_token(short_tok, app_secret)
+        if ok_l and l_data.get("access_token"):
+            final_tok = str(l_data["access_token"]).strip()
+            is_long_lived = True
+            try:
+                expires_in = int(l_data.get("expires_in", 5184000))
+            except Exception:
+                expires_in = 5184000
+        else:
+            warning = f"長期トークン変換のみ失敗したため短期トークンを保存しました（{l_err}）"
+
+        username = ""
+        ok_me, me_data, _ = cls.get_me(final_tok)
+        if ok_me:
+            if me_data.get("id"):
+                uid = str(me_data["id"]).strip()
+            username = str(me_data.get("username") or "").strip()
+
+        return True, {
+            "access_token": final_tok,
+            "user_id": uid,
+            "username": username,
+            "expires_in": expires_in,
+            "is_long_lived": is_long_lived,
+            "scopes": list(DEFAULT_THREADS_OAUTH_SCOPES),
+            "warning": warning,
+        }, ""
+

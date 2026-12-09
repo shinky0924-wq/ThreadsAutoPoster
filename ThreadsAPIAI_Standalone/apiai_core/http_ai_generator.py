@@ -797,6 +797,44 @@ def check_ng_phrases(text: str, active_ng_phrases: List[str]) -> Optional[str]:
     return None
 
 
+_PROMPT_LEAK_UI_PATTERNS = [
+    re.compile(r"Gemini\s*との会話", re.IGNORECASE),
+    re.compile(r"Conversation\s+with\s+Gemini", re.IGNORECASE),
+    re.compile(r"あなたのプロンプト", re.IGNORECASE),
+    re.compile(r"^\s*Your\s+prompt\b", re.IGNORECASE | re.MULTILINE),
+    re.compile(r"思考プロセスを表示", re.IGNORECASE),
+    re.compile(r"(?:^|\s)\d+\s*[\.．]\s*【(?:導入文|あなたの役割|キャラ設定|口調|ターゲット層|ポストの目的|アカウント知識|投稿テーマ|Threads向け|CTA|今回のポスト条件|NGルール|出力ルール|直近の投稿|出力に含めてはいけない)", re.IGNORECASE),
+    re.compile(r"【(?:導入文|あなたの役割|キャラ設定・発信スタンス|口調・文体ルール|ターゲット層|ポストの目的|投稿テーマ・切り口|Threads向け投稿設計|今回のポスト条件・作成方針|NGルール|出力ルール)】"),
+]
+
+
+def detect_prompt_leak_or_ui_noise(generated_text: str, sent_prompt: str = "") -> Optional[str]:
+    """
+    Web AI画面のUIラベル（『Gemini との会話』『あなたのプロンプト』等）や
+    送信したプロンプト文そのものの誤取得・エコーバックを検知して投稿を阻止する。
+    """
+    txt = str(generated_text or "").strip()
+    if not txt:
+        return None
+    for pat in _PROMPT_LEAK_UI_PATTERNS:
+        m = pat.search(txt)
+        if m:
+            return f"プロンプト/UI文字の混入検知({m.group(0).strip()[:24]})"
+
+    if sent_prompt:
+        cand_compact = re.sub(r"\s+", "", txt).rstrip("….")
+        prompt_compact = re.sub(r"\s+", "", str(sent_prompt))
+        if len(cand_compact) >= 32 and len(prompt_compact) >= 40:
+            # 送信プロンプトの先頭〜本文の長い連続一致（36文字以上）があればエコーと判定
+            probe_len = min(36, len(cand_compact))
+            starts = [0, max(0, (len(cand_compact) - probe_len) // 2), max(0, len(cand_compact) - probe_len)]
+            for st_idx in starts:
+                chunk = cand_compact[st_idx : st_idx + probe_len]
+                if len(chunk) >= 32 and chunk in prompt_compact:
+                    return "送信プロンプトの誤取得(エコー)を検知"
+    return None
+
+
 def generate_apiai_post_text(
     engine_spec: str,
     model_spec: str,
@@ -897,11 +935,15 @@ def generate_apiai_post_text(
                     if not cleaned or len(cleaned) < 5:
                         fail_reason = "生成文が短すぎます"
                     else:
-                        hit = check_ng_phrases(cleaned, ng_list)
-                        if hit:
-                            fail_reason = f"NG語句「{hit}」に一致"
+                        leak_reason = detect_prompt_leak_or_ui_noise(cleaned, prompt)
+                        if leak_reason:
+                            fail_reason = leak_reason
                         else:
-                            return True, cleaned, label, ""
+                            hit = check_ng_phrases(cleaned, ng_list)
+                            if hit:
+                                fail_reason = f"NG語句「{hit}」に一致"
+                            else:
+                                return True, cleaned, label, ""
 
                 errors.append(f"{label}: {fail_reason}")
                 if try_idx < max_tries - 1:

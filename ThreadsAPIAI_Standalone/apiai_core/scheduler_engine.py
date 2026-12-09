@@ -642,9 +642,10 @@ class ApiAiSchedulerEngine:
         del_cfg: Optional[AutoDeleteConfig] = None,
     ) -> str:
         """
-        Excelログ・テーマ設定と永続JSON状態(apiai_rotation_state.json)を統合同期する。
-        - アプリ再起動後もポスト待機時間・削除待機時間・削除対象ポスト・次回テーマを確実に引き継ぐ
-        - 引き継いだ要素があれば要約文字列を返す
+        最新のExcel『ログ』シートを唯一の正(Single Source of Truth)として状態同期する。
+        - Excelのログ行を手動で削除・切り抜き・移動した場合は過去キャッシュを引き継がず、
+          常に最新のExcel内容だけを読み込んで反映する
+        - ポスト待機タイマー(next_run_at)と次回テーマのみ安全に引き継ぐ
         """
         acc_cfg = cfg or load_apiai_config(excel_path, account_id)
         if not acc_cfg.found:
@@ -653,22 +654,32 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         changed = False
         excel_sched_backfill: Dict[str, str] = {}
-        excel_deleted_catchup: List[str] = []
-        excel_history_catchup: List[Dict[str, str]] = []
 
         with self._lock:
-            # 1. テーマ・ローテーション状態の引き継ぎ・整合
+            # 1. テーマ・最新投稿日時・本日投稿数を最新のExcelログから同期
             theme_items = list_theme_items(acc_cfg.prompts)
-            if not st.state_initialized and acc_cfg.history_rows:
-                posted_rows = [
-                    h for h in acc_cfg.history_rows
-                    if "エラー" not in str(h.get("status", "")) and "失敗" not in str(h.get("status", ""))
-                ]
-                if posted_rows:
-                    last_row = posted_rows[-1]
-                    last_th = str(last_row.get("selected_theme") or "").strip()
-                    if last_th:
-                        st.last_theme = last_th
+            posted_rows = [
+                h for h in acc_cfg.history_rows
+                if "エラー" not in str(h.get("status", "")) and "失敗" not in str(h.get("status", ""))
+            ]
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            excel_today_cnt = count_today_posts(acc_cfg.history_rows, today_str=today_str)
+            if st.today_date != today_str or st.today_post_count != excel_today_cnt:
+                st.today_date = today_str
+                st.today_post_count = excel_today_cnt
+                changed = True
+
+            if posted_rows:
+                last_row = posted_rows[-1]
+                last_th = str(last_row.get("selected_theme") or "").strip()
+                if last_th != st.last_theme:
+                    st.last_theme = last_th
+                    changed = True
+                last_dt = _parse_dt(str(last_row.get("posted_at") or ""))
+                if last_dt != st.last_post_at:
+                    st.last_post_at = last_dt
+                    changed = True
+                if not st.state_initialized:
                     if theme_items:
                         if last_th and last_th in theme_items:
                             st.rotation_index = (theme_items.index(last_th) + 1) % len(theme_items)
@@ -676,9 +687,14 @@ class ApiAiSchedulerEngine:
                             st.rotation_index = len(posted_rows)
                     else:
                         st.rotation_index = len(posted_rows)
-                    last_dt = _parse_dt(str(last_row.get("posted_at") or ""))
-                    if last_dt and st.last_post_at is None:
-                        st.last_post_at = last_dt
+                    changed = True
+            else:
+                # Excelのログが全削除/切り抜きされた場合は過去のログ由来状態を引き継がない
+                if st.last_theme:
+                    st.last_theme = ""
+                    changed = True
+                if st.last_post_at is not None:
+                    st.last_post_at = None
                     changed = True
 
             if theme_items:
@@ -697,115 +713,72 @@ class ApiAiSchedulerEngine:
                     st.next_theme = ""
                     changed = True
 
-            # 2. 削除済み・削除不可スキップ済みIDセットを統合（JSON + Excel）
-            deleted_set = set(st.deleted_media_ids)
-            skipped_set = set(st.skipped_deletes.keys())
+            # 2. 削除済み・削除不可スキップ・削除待機リストを『最新のExcelログ』のみから完全再構築
+            #    (手動削除・切り抜き・移動・ステータス書き換え時に旧JSONキャッシュを引き継がない)
+            prev_pending_map: Dict[str, Dict[str, str]] = {
+                str(item.get("media_id") or "").strip(): dict(item)
+                for item in (st.pending_deletes or [])
+                if str(item.get("media_id") or "").strip()
+            }
+
+            new_deleted_ids: List[str] = []
+            seen_deleted: set = set()
+            new_skipped: Dict[str, str] = {}
+            merged: Dict[str, Dict[str, str]] = {}
+
             for row in acc_cfg.history_rows:
                 mid = str(row.get("media_id") or "").strip()
                 if not mid:
                     continue
-                row_st = str(row.get("status") or "")
+                row_st = str(row.get("status") or "").strip()
                 if "削除済" in row_st:
-                    if mid not in deleted_set:
-                        deleted_set.add(mid)
-                        st.deleted_media_ids.append(mid)
-                        changed = True
+                    if mid not in seen_deleted:
+                        seen_deleted.add(mid)
+                        new_deleted_ids.append(mid)
+                    merged.pop(mid, None)
+                    new_skipped.pop(mid, None)
                 elif "削除不可" in row_st or "削除失敗" in row_st:
-                    if mid not in skipped_set:
-                        skipped_set.add(mid)
-                        st.skipped_deletes[mid] = row_st
-                        changed = True
-                elif mid in deleted_set:
-                    excel_deleted_catchup.append(mid)
+                    new_skipped[mid] = row_st
+                    merged.pop(mid, None)
+                elif row_st == "投稿済":
+                    prev_entry = prev_pending_map.get(mid) or {}
+                    excel_sched = str(row.get("scheduled_delete_at") or "").strip()
+                    posted_at = str(row.get("posted_at") or "").strip()
+                    prev_sched = str(prev_entry.get("scheduled_delete_at") or "").strip()
+                    force_now = str(prev_entry.get("force_now") or "")
 
-            # 3. 削除待機ポスト(pending_deletes)を JSON + Excel から統合
-            # Excel『ログ』シートから手動削除された行やステータス変更済の行は待機リストからも除外する
-            excel_all_ids = {
-                str(r.get("media_id") or "").strip()
-                for r in acc_cfg.history_rows
-                if str(r.get("media_id") or "").strip()
-            }
-            excel_active_ids = {
-                str(r.get("media_id") or "").strip()
-                for r in acc_cfg.history_rows
-                if str(r.get("media_id") or "").strip() and str(r.get("status") or "").strip() == "投稿済"
-            }
+                    # 削除予定時刻はExcel側を最優先。Excelが空欄のときのみ既存予定時刻(同ID)を利用
+                    if force_now == "1" and prev_sched:
+                        eff_sched = prev_sched
+                    elif excel_sched:
+                        eff_sched = excel_sched
+                    else:
+                        eff_sched = prev_sched
 
-            merged: Dict[str, Dict[str, str]] = {}
-            for item in st.pending_deletes:
-                mid = str(item.get("media_id") or "").strip()
-                if not mid or mid in deleted_set or mid in skipped_set:
-                    changed = True
-                    continue
-                if mid not in excel_active_ids:
-                    if item.get("excel_pending_write") == "1" and mid not in excel_all_ids:
-                        # Excelロック中に投稿して未書込だった分だけ保持し、後段で追記を再試行する
-                        merged[mid] = dict(item)
-                        excel_history_catchup.append(dict(item))
-                        continue
-                    # Excel『ログ』シートから手動削除済・または投稿済以外へ変更済のため除外
-                    changed = True
-                    continue
-                entry_copy = dict(item)
-                if entry_copy.get("excel_pending_write") == "1":
-                    entry_copy["excel_pending_write"] = ""
-                    changed = True
-                merged[mid] = entry_copy
-
-            for row in acc_cfg.history_rows:
-                mid = str(row.get("media_id") or "").strip()
-                if not mid or mid in deleted_set or mid in skipped_set:
-                    continue
-                if str(row.get("status") or "").strip() != "投稿済":
-                    continue
-                excel_sched = str(row.get("scheduled_delete_at") or "").strip()
-                posted_at = str(row.get("posted_at") or "").strip()
-                existing = merged.get(mid)
-                if existing is None:
                     merged[mid] = {
                         "media_id": mid,
                         "posted_at": posted_at,
-                        "scheduled_delete_at": excel_sched,
+                        "scheduled_delete_at": eff_sched,
                         "selected_theme": str(row.get("selected_theme") or "").strip(),
                         "text": str(row.get("text") or "").strip()[:500],
                         "permalink": str(row.get("permalink") or "").strip(),
-                        "force_now": "",
-                        "fail_count": "0",
-                        "retry_after": "",
+                        "force_now": force_now,
+                        "fail_count": str(prev_entry.get("fail_count") or "0"),
+                        "retry_after": str(prev_entry.get("retry_after") or ""),
                         "excel_pending_write": "",
-                        "engine_name": "",
+                        "engine_name": str(prev_entry.get("engine_name") or ""),
                     }
-                    changed = True
-                else:
-                    # テキスト・テーマ・投稿日時の補完
-                    if not existing.get("posted_at") and posted_at:
-                        existing["posted_at"] = posted_at
-                        changed = True
-                    if not existing.get("selected_theme") and row.get("selected_theme"):
-                        existing["selected_theme"] = str(row.get("selected_theme") or "").strip()
-                        changed = True
-                    if not existing.get("text") and row.get("text"):
-                        existing["text"] = str(row.get("text") or "").strip()[:500]
-                        changed = True
-                    if not existing.get("permalink") and row.get("permalink"):
-                        existing["permalink"] = str(row.get("permalink") or "").strip()
-                        changed = True
-                    # 削除予定時刻のマージ: リセット直後(force_now)はJSON優先。通常はJSONの秒精度を尊重しつつ手動Excel編集も反映
-                    if existing.get("force_now") != "1" and excel_sched:
-                        j_dt = _parse_dt(existing.get("scheduled_delete_at", ""))
-                        e_dt = _parse_dt(excel_sched)
-                        if j_dt is None and e_dt is not None:
-                            existing["scheduled_delete_at"] = excel_sched
-                            changed = True
-                        elif j_dt is not None and e_dt is not None:
-                            if j_dt.strftime("%Y-%m-%d %H:%M") != e_dt.strftime("%Y-%m-%d %H:%M"):
-                                existing["scheduled_delete_at"] = excel_sched
-                                changed = True
-                        elif not existing.get("scheduled_delete_at"):
-                            existing["scheduled_delete_at"] = excel_sched
-                            changed = True
 
-            # 時間経過モードがONで削除予定時刻が未確定の投稿済ポストがあれば、一度だけ予定時刻を確定して永続化
+            if len(new_deleted_ids) > 500:
+                new_deleted_ids = new_deleted_ids[-500:]
+            if new_deleted_ids != st.deleted_media_ids:
+                st.deleted_media_ids = new_deleted_ids
+                changed = True
+            if new_skipped != st.skipped_deletes:
+                st.skipped_deletes = new_skipped
+                changed = True
+
+            # 時間経過モードがONで削除予定時刻が未確定の投稿済ポストがあれば、一度だけ予定時刻を確定してExcelへ反映
             is_elapsed_mode = (
                 d_cfg.found
                 and d_cfg.enabled
@@ -843,45 +816,10 @@ class ApiAiSchedulerEngine:
                 st.state_initialized = True
                 changed = True
 
-            if len(st.deleted_media_ids) > 500:
-                st.deleted_media_ids = st.deleted_media_ids[-500:]
-                changed = True
-
             if changed:
                 self._save_rotation_file()
 
-        # Excel側の追従更新（ロック中でも失敗を無視して安全続行）
-        if excel_history_catchup:
-            flushed_ids: List[str] = []
-            for item in excel_history_catchup:
-                try:
-                    ok_c, _ = append_apiai_history(
-                        excel_path,
-                        posted_at=item.get("posted_at", ""),
-                        media_id=item.get("media_id", ""),
-                        text=item.get("text", ""),
-                        status="投稿済",
-                        permalink=item.get("permalink", ""),
-                        selected_theme=item.get("selected_theme", ""),
-                        engine_name=item.get("engine_name", ""),
-                        scheduled_delete_at=item.get("scheduled_delete_at", ""),
-                        deleted_at="",
-                    )
-                    if ok_c:
-                        flushed_ids.append(str(item.get("media_id") or ""))
-                except Exception:
-                    pass
-            if flushed_ids:
-                with self._lock:
-                    for p in st.pending_deletes:
-                        if str(p.get("media_id") or "") in flushed_ids:
-                            p["excel_pending_write"] = ""
-                    self._save_rotation_file()
-        for mid in excel_deleted_catchup:
-            try:
-                mark_apiai_history_deleted(excel_path, mid)
-            except Exception:
-                pass
+        # 削除予定時刻の新規算出分のみExcelへ反映（ロック中でも安全スキップ）
         if excel_sched_backfill:
             try:
                 update_apiai_history_scheduled_delete(excel_path, excel_sched_backfill)
@@ -900,45 +838,21 @@ class ApiAiSchedulerEngine:
         return " / ".join(parts)
 
     def get_merged_history_rows(self, account_id: str, cfg: ApiAiAccountConfig) -> List[Dict[str, str]]:
-        """Excel履歴とJSON永続状態（ロック中投稿やリセット後予定時刻）をマージした表示用履歴を返す"""
+        """最新のExcel『ログ』シートの内容をそのまま返す（手動削除・切り抜き・移動済みの旧行は引き継がない）"""
         st = self.get_state(account_id)
         with self._lock:
-            deleted_set = set(st.deleted_media_ids)
-            skipped_map = dict(st.skipped_deletes)
             pending_map = {str(p.get("media_id") or ""): dict(p) for p in st.pending_deletes if p.get("media_id")}
 
         rows: List[Dict[str, str]] = []
-        seen_ids = set()
         for h in cfg.history_rows:
             row_copy = dict(h)
             mid = str(row_copy.get("media_id") or "").strip()
-            if mid:
-                seen_ids.add(mid)
-                if mid in deleted_set and "削除済" not in str(row_copy.get("status") or ""):
-                    row_copy["status"] = "削除済"
-                elif mid in skipped_map and str(row_copy.get("status") or "") == "投稿済":
-                    row_copy["status"] = skipped_map[mid]
-                elif mid in pending_map:
-                    p_sched = pending_map[mid].get("scheduled_delete_at", "")
+            if mid and str(row_copy.get("status") or "").strip() == "投稿済":
+                if not str(row_copy.get("scheduled_delete_at") or "").strip() and mid in pending_map:
+                    p_sched = str(pending_map[mid].get("scheduled_delete_at") or "").strip()
                     if p_sched:
                         row_copy["scheduled_delete_at"] = p_sched
             rows.append(row_copy)
-
-        # Excelロック等でまだExcelに書けていない pending_deletes を末尾に追加表示
-        for mid, p in pending_map.items():
-            if mid not in seen_ids and mid not in deleted_set and p.get("excel_pending_write") == "1":
-                rows.append({
-                    "row": "",
-                    "selected_theme": p.get("selected_theme", ""),
-                    "posted_at": p.get("posted_at", ""),
-                    "media_id": mid,
-                    "raw_media_id": mid,
-                    "text": p.get("text", ""),
-                    "status": "投稿済",
-                    "permalink": p.get("permalink", ""),
-                    "scheduled_delete_at": p.get("scheduled_delete_at", ""),
-                    "deleted_at": "",
-                })
         return rows
 
     def is_safety_paused(self, account_id: str, now: Optional[datetime] = None) -> bool:
@@ -1134,6 +1048,7 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         with self._lock:
             st.pending_deletes = [p for p in st.pending_deletes if str(p.get("media_id") or "").strip() != mid]
+            st.skipped_deletes.pop(mid, None)
             if mid not in st.deleted_media_ids:
                 st.deleted_media_ids.append(mid)
                 if len(st.deleted_media_ids) > 500:
@@ -1141,12 +1056,168 @@ class ApiAiSchedulerEngine:
             self._save_rotation_file()
         self._notify()
 
+    def get_failed_deletes_for_account(
+        self,
+        account_id: str,
+        excel_path: str = "",
+        cfg: Optional[ApiAiAccountConfig] = None,
+    ) -> List[Dict[str, str]]:
+        """最新のExcel『ログ』シートから削除不可・削除失敗の再チェック対象一覧を返す"""
+        acc_cfg = cfg
+        if acc_cfg is None and excel_path:
+            acc_cfg = load_apiai_config(excel_path, account_id)
+
+        items: Dict[str, Dict[str, str]] = {}
+        if acc_cfg and acc_cfg.found:
+            for row in acc_cfg.history_rows:
+                mid = str(row.get("media_id") or "").strip()
+                if not mid:
+                    continue
+                row_st = str(row.get("status") or "").strip()
+                if "削除済" in row_st:
+                    items.pop(mid, None)
+                    continue
+                if "削除不可" in row_st or "削除失敗" in row_st:
+                    items[mid] = {
+                        "media_id": mid,
+                        "status": row_st,
+                        "posted_at": str(row.get("posted_at") or "").strip(),
+                        "scheduled_delete_at": str(row.get("scheduled_delete_at") or "").strip(),
+                        "text": str(row.get("text") or "").strip()[:120],
+                    }
+
+        return sorted(
+            items.values(),
+            key=lambda x: (_parse_dt(x.get("posted_at", "")) or datetime.max, x.get("media_id", "")),
+        )
+
+    def recheck_skipped_deletes_for_account(
+        self,
+        account_id: str,
+        excel_path: str,
+        include_not_found: bool = True,
+    ) -> Tuple[int, str]:
+        """
+        過去に『削除不可(権限)』『削除失敗(再試行済)』等で自動削除から除外された投稿を
+        手動操作で再チェックして公式APIで再削除する。
+        - トークンの権限不足(code=10/200)が解消していない場合は最初の1件で即中断し、無駄なAPI連打を防止する
+        - 制限・ブロック・認証系エラー検知時は即座に安全停止＆クールダウンを発動して中断する
+        - 各投稿につきAPI呼び出しは1回のみ（やり直しループなし）
+        """
+        if self.is_safety_paused(account_id):
+            st = self.get_state(account_id)
+            until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
+            msg = f"安全停止クールダウン中（解除予定: {until_s}）のため再削除チェックを見送りました。先に『🛡 安全停止解除』を押してください。"
+            self.log(f"[{account_id}] {msg}")
+            return 0, msg
+
+        cfg = load_apiai_config(excel_path, account_id)
+        if not cfg.found:
+            return 0, "アカウント設定シートが見つかりません"
+        if not cfg.access_token:
+            return 0, "アクセストークンが未設定です"
+
+        del_cfg = load_auto_delete_config(excel_path)
+        self.sync_account_from_excel(account_id, excel_path, cfg=cfg, del_cfg=del_cfg)
+
+        failed_items = self.get_failed_deletes_for_account(account_id, excel_path, cfg=cfg)
+        if not include_not_found:
+            failed_items = [x for x in failed_items if "不在/済" not in str(x.get("status") or "")]
+        if not failed_items:
+            msg = "再チェック対象の削除不可・削除失敗投稿はありません"
+            self.log(f"[{account_id}] {msg}")
+            return 0, msg
+
+        st = self.get_state(account_id)
+        self.log(f"[{account_id}] 削除不可・失敗の投稿 {len(failed_items)}件 を再チェック＆再削除します...")
+
+        deleted_count = 0
+        still_failed_count = 0
+        not_found_count = 0
+        aborted_reason = ""
+        safety_triggered = False
+
+        for idx, item in enumerate(failed_items):
+            mid = item["media_id"]
+            ok, err = ThreadsApiClient.delete_post(cfg.access_token, mid)
+            if ok:
+                done_at = datetime.now().strftime(DT_FMT)
+                self.mark_post_deleted_state(account_id, mid)
+                ok_m, m_err = mark_apiai_history_deleted(excel_path, mid, deleted_at=done_at)
+                if not ok_m and m_err and "開かれている" in m_err:
+                    self.log(f"[{account_id}] 削除済のExcel反映保留（次回自動同期）: ID={mid}")
+                deleted_count += 1
+                self.log(f"[{account_id}] 再削除成功: ID={mid} ({done_at})")
+            else:
+                err_info = classify_meta_api_error(err)
+                if err_info["trigger_safety_stop"]:
+                    safety_triggered = True
+                    still_failed_count += 1
+                    aborted_reason = "安全停止発動のため中断"
+                    self.trigger_safety_pause(
+                        account_id,
+                        category=err_info["category"],
+                        reason=err,
+                        cooldown_hours=int(err_info.get("cooldown_hours") or 6),
+                        label=str(err_info.get("short_label") or "安全停止"),
+                    )
+                    break
+
+                is_perm, status_lbl = _classify_delete_error(err)
+                if is_perm and status_lbl == "削除不可(権限)":
+                    still_failed_count += 1
+                    with self._lock:
+                        st.skipped_deletes[mid] = status_lbl
+                        self._save_rotation_file()
+                    mark_apiai_history_delete_skipped(excel_path, mid, status_label=status_lbl)
+                    rem_cnt = len(failed_items) - idx - 1
+                    rem_note = f"（残り{rem_cnt}件は無駄なAPI呼び出し防止のため中断）" if rem_cnt > 0 else ""
+                    self.log(
+                        f"[{account_id}] 再削除不可(権限継続) ID={mid}: {err} {rem_note}"
+                    )
+                    aborted_reason = "権限エラー継続のため中断（トークンの threads_delete 権限を確認してください）"
+                    break
+                elif is_perm:
+                    not_found_count += 1
+                    with self._lock:
+                        st.skipped_deletes[mid] = status_lbl
+                        self._save_rotation_file()
+                    mark_apiai_history_delete_skipped(excel_path, mid, status_label=status_lbl)
+                    self.log(f"[{account_id}] 再チェック結果 (ID={mid} / {status_lbl}): {err}")
+                else:
+                    still_failed_count += 1
+                    with self._lock:
+                        st.skipped_deletes[mid] = "削除失敗(再試行済)"
+                        self._save_rotation_file()
+                    mark_apiai_history_delete_skipped(excel_path, mid, status_label="削除失敗(再試行済)")
+                    self.log(f"[{account_id}] 再削除失敗 (ID={mid}): {err}")
+            if idx + 1 < len(failed_items):
+                time.sleep(0.5)
+
+        notes: List[str] = []
+        if safety_triggered:
+            notes.append("🛡安全停止発動")
+        if still_failed_count > 0:
+            notes.append(f"失敗/権限不可: {still_failed_count}件")
+        if not_found_count > 0:
+            notes.append(f"不在/削除済: {not_found_count}件")
+        if aborted_reason:
+            notes.append(aborted_reason)
+        suffix = f"（{' / '.join(notes)}）" if notes else ""
+        msg = f"再チェック完了: {deleted_count}件を再削除しました{suffix}"
+        self.log(f"[{account_id}] {msg}")
+        if deleted_count > 0 and not safety_triggered:
+            st.last_result = f"再削除完了 ({deleted_count}件 / {datetime.now().strftime('%H:%M')})"
+            self._save_rotation_file()
+        self._notify()
+        return deleted_count, msg
+
     def get_today_post_count(self, account_id: str, cfg: ApiAiAccountConfig, today_str: str = "") -> int:
         day = today_str or datetime.now().strftime("%Y-%m-%d")
-        excel_cnt = count_today_posts(cfg.history_rows, today_str=day)
+        if cfg and cfg.found:
+            return count_today_posts(cfg.history_rows, today_str=day)
         st = self.get_state(account_id)
-        mem_cnt = st.today_post_count if st.today_date == day else 0
-        return max(excel_cnt, mem_cnt)
+        return st.today_post_count if st.today_date == day else 0
 
     def record_token_refreshed(self, account_id: str, access_token: str, when: Optional[datetime] = None) -> None:
         now_dt = when or datetime.now()
