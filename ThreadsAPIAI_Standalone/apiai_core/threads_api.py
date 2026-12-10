@@ -478,6 +478,24 @@ class ThreadsApiClient:
         return f"{THREADS_OAUTH_AUTHORIZE_URL}?{query}"
 
     @staticmethod
+    def is_oauth_code_or_url(value: str) -> bool:
+        """A8セルに通常のアクセストークン(TH...)ではなく、認可後のリダイレクトURLまたはcodeが貼られているか判定する"""
+        s = str(value or "").strip()
+        if not s:
+            return False
+        first_line = s.splitlines()[0].strip().strip('"').strip("'")
+        low = first_line.lower()
+        if first_line.startswith(("TH", "IG", "EA")) and "code=" not in low:
+            return False
+        if "code=" in low and ("http://" in low or "https://" in low or "callback" in low or low.startswith("code=")):
+            return True
+        if first_line.startswith("AQ") and len(first_line) >= 40:
+            return True
+        if first_line.endswith("#_") and len(first_line) >= 20:
+            return True
+        return False
+
+    @staticmethod
     def extract_oauth_code(pasted_url_or_code: str) -> Tuple[str, str]:
         """
         リダイレクト後のURL全体 (https://.../?code=AQ...#_) または code 単体から

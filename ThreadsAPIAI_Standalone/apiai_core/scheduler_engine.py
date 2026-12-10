@@ -251,6 +251,7 @@ class AccountRuntimeState:
     consecutive_api_failures: int = 0
     last_failed_publish_sig: str = ""
     token_refresh_fail_count: int = 0
+    perm_delete_failed_token_fp: str = ""
     is_busy: bool = False
 
 
@@ -326,6 +327,7 @@ class ApiAiSchedulerEngine:
                                 "consecutive_api_failures": max(0, int(v.get("consecutive_api_failures", 0))),
                                 "last_failed_publish_sig": str(v.get("last_failed_publish_sig") or ""),
                                 "token_refresh_fail_count": max(0, int(v.get("token_refresh_fail_count", 0))),
+                                "perm_delete_failed_token_fp": str(v.get("perm_delete_failed_token_fp") or ""),
                             }
                         elif isinstance(v, int):
                             out[str(k)] = {
@@ -349,6 +351,7 @@ class ApiAiSchedulerEngine:
                                 "consecutive_api_failures": 0,
                                 "last_failed_publish_sig": "",
                                 "token_refresh_fail_count": 0,
+                                "perm_delete_failed_token_fp": "",
                             }
                     return out
         except Exception:
@@ -398,6 +401,7 @@ class ApiAiSchedulerEngine:
                         "consecutive_api_failures": int(st.consecutive_api_failures),
                         "last_failed_publish_sig": str(st.last_failed_publish_sig or ""),
                         "token_refresh_fail_count": int(st.token_refresh_fail_count),
+                        "perm_delete_failed_token_fp": str(st.perm_delete_failed_token_fp or ""),
                     }
                 self._persisted_rotations = data
                 parent_dir = os.path.dirname(self._state_file)
@@ -582,6 +586,7 @@ class ApiAiSchedulerEngine:
             consecutive_api_failures=int(saved.get("consecutive_api_failures", 0)),
             last_failed_publish_sig=str(saved.get("last_failed_publish_sig") or ""),
             token_refresh_fail_count=int(saved.get("token_refresh_fail_count", 0)),
+            perm_delete_failed_token_fp=str(saved.get("perm_delete_failed_token_fp") or ""),
         )
 
     def set_accounts(self, accounts: List[Tuple[str, str]]) -> None:
@@ -640,12 +645,15 @@ class ApiAiSchedulerEngine:
         excel_path: str,
         cfg: Optional[ApiAiAccountConfig] = None,
         del_cfg: Optional[AutoDeleteConfig] = None,
+        include_permission_skipped: bool = False,
     ) -> str:
         """
         最新のExcel『ログ』シートを唯一の正(Single Source of Truth)として状態同期する。
         - Excelのログ行を手動で削除・切り抜き・移動した場合は過去キャッシュを引き継がず、
           常に最新のExcel内容だけを読み込んで反映する
         - ポスト待機タイマー(next_run_at)と次回テーマのみ安全に引き継ぐ
+        - 過去に『削除不可(権限)』になった投稿も、新しいトークンへ変更された場合や手動削除実行時は
+          自動的に削除対象へ復帰させて再削除できるようにする
         """
         acc_cfg = cfg or load_apiai_config(excel_path, account_id)
         if not acc_cfg.found:
@@ -654,6 +662,11 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         changed = False
         excel_sched_backfill: Dict[str, str] = {}
+        cur_tok_fp = _token_fingerprint(acc_cfg.access_token)
+        retry_perm_skipped = bool(
+            include_permission_skipped
+            or (cur_tok_fp and cur_tok_fp != str(st.perm_delete_failed_token_fp or ""))
+        )
 
         with self._lock:
             # 1. テーマ・最新投稿日時・本日投稿数を最新のExcelログから同期
@@ -731,11 +744,40 @@ class ApiAiSchedulerEngine:
                 if not mid:
                     continue
                 row_st = str(row.get("status") or "").strip()
+                is_perm_skipped = ("削除不可" in row_st and "権限" in row_st)
                 if "削除済" in row_st:
                     if mid not in seen_deleted:
                         seen_deleted.add(mid)
                         new_deleted_ids.append(mid)
                     merged.pop(mid, None)
+                    new_skipped.pop(mid, None)
+                elif is_perm_skipped and retry_perm_skipped:
+                    # 新しいトークンに変わった／手動削除チェック時は『削除不可(権限)』を自動で再削除候補へ復帰
+                    prev_entry = prev_pending_map.get(mid) or {}
+                    excel_sched = str(row.get("scheduled_delete_at") or "").strip()
+                    posted_at = str(row.get("posted_at") or "").strip()
+                    prev_sched = str(prev_entry.get("scheduled_delete_at") or "").strip()
+                    force_now = str(prev_entry.get("force_now") or "")
+                    if force_now == "1" and prev_sched:
+                        eff_sched = prev_sched
+                    elif excel_sched:
+                        eff_sched = excel_sched
+                    else:
+                        eff_sched = prev_sched
+                    merged[mid] = {
+                        "media_id": mid,
+                        "posted_at": posted_at,
+                        "scheduled_delete_at": eff_sched,
+                        "selected_theme": str(row.get("selected_theme") or "").strip(),
+                        "text": str(row.get("text") or "").strip()[:500],
+                        "permalink": str(row.get("permalink") or "").strip(),
+                        "force_now": force_now,
+                        "fail_count": "0",
+                        "retry_after": "",
+                        "excel_pending_write": "",
+                        "engine_name": str(prev_entry.get("engine_name") or ""),
+                        "was_perm_skipped": "1",
+                    }
                     new_skipped.pop(mid, None)
                 elif "削除不可" in row_st or "削除失敗" in row_st:
                     new_skipped[mid] = row_st
@@ -1168,6 +1210,7 @@ class ApiAiSchedulerEngine:
                     still_failed_count += 1
                     with self._lock:
                         st.skipped_deletes[mid] = status_lbl
+                        st.perm_delete_failed_token_fp = _token_fingerprint(cfg.access_token)
                         self._save_rotation_file()
                     mark_apiai_history_delete_skipped(excel_path, mid, status_label=status_lbl)
                     rem_cnt = len(failed_items) - idx - 1
@@ -1207,8 +1250,10 @@ class ApiAiSchedulerEngine:
         msg = f"再チェック完了: {deleted_count}件を再削除しました{suffix}"
         self.log(f"[{account_id}] {msg}")
         if deleted_count > 0 and not safety_triggered:
-            st.last_result = f"再削除完了 ({deleted_count}件 / {datetime.now().strftime('%H:%M')})"
-            self._save_rotation_file()
+            with self._lock:
+                st.perm_delete_failed_token_fp = ""
+                st.last_result = f"再削除完了 ({deleted_count}件 / {datetime.now().strftime('%H:%M')})"
+                self._save_rotation_file()
         self._notify()
         return deleted_count, msg
 
@@ -1224,6 +1269,7 @@ class ApiAiSchedulerEngine:
         st = self.get_state(account_id)
         with self._lock:
             st.token_fingerprint = _token_fingerprint(access_token)
+            st.perm_delete_failed_token_fp = ""
             st.last_token_refresh_at = now_dt.strftime(DT_FMT)
             st.last_token_check = now_dt
             self._save_rotation_file()
@@ -1706,6 +1752,7 @@ class ApiAiSchedulerEngine:
         silent: bool = False,
         force_due_now: bool = False,
         ignore_enabled: bool = False,
+        include_permission_skipped: bool = False,
     ) -> Tuple[int, str]:
         if self.is_safety_paused(account_id):
             if not silent:
@@ -1719,7 +1766,15 @@ class ApiAiSchedulerEngine:
         if not cfg.access_token:
             return 0, "アクセストークン未設定"
 
-        self.sync_account_from_excel(account_id, excel_path, cfg=cfg, del_cfg=del_cfg)
+        cur_tok_fp = _token_fingerprint(cfg.access_token)
+        retry_perm = bool(include_permission_skipped or not silent)
+        self.sync_account_from_excel(
+            account_id,
+            excel_path,
+            cfg=cfg,
+            del_cfg=del_cfg,
+            include_permission_skipped=retry_perm,
+        )
         st = self.get_state(account_id)
         with self._lock:
             active_posts = [dict(p) for p in st.pending_deletes if p.get("media_id")]
@@ -1781,6 +1836,9 @@ class ApiAiSchedulerEngine:
             ok, err = ThreadsApiClient.delete_post(cfg.access_token, mid)
             if ok:
                 done_at = datetime.now().strftime(DT_FMT)
+                with self._lock:
+                    if st.perm_delete_failed_token_fp:
+                        st.perm_delete_failed_token_fp = ""
                 self.mark_post_deleted_state(account_id, mid)
                 ok_m, m_err = mark_apiai_history_deleted(excel_path, mid, deleted_at=done_at)
                 if not ok_m and m_err and "開かれている" in m_err:
@@ -1808,11 +1866,27 @@ class ApiAiSchedulerEngine:
                     with self._lock:
                         st.pending_deletes = [p for p in st.pending_deletes if str(p.get("media_id") or "") != mid]
                         st.skipped_deletes[mid] = status_lbl
+                        if status_lbl == "削除不可(権限)":
+                            st.perm_delete_failed_token_fp = cur_tok_fp
+                            # 同じトークンでは他の『削除不可(権限)』も同様に失敗するため一時除外し無駄なAPI連打を防止
+                            rem_perm = [p for p in st.pending_deletes if p.get("was_perm_skipped") == "1"]
+                            if rem_perm:
+                                rem_ids = {str(p.get("media_id") or "") for p in rem_perm}
+                                st.pending_deletes = [p for p in st.pending_deletes if str(p.get("media_id") or "") not in rem_ids]
+                                for rmid in rem_ids:
+                                    if rmid:
+                                        st.skipped_deletes[rmid] = status_lbl
                         self._save_rotation_file()
                     mark_apiai_history_delete_skipped(excel_path, mid, status_label=status_lbl)
-                    self.log(
-                        f"[{account_id}] 自動削除スキップ (ID={mid} / {status_lbl}): {err} → 無限リトライ防止のため自動削除対象から除外しました"
-                    )
+                    if status_lbl == "削除不可(権限)":
+                        self.log(
+                            f"[{account_id}] 自動削除スキップ (ID={mid} / {status_lbl}): {err} → 同じトークンでの無限リトライを防止しました（トークン変更時または手動再削除時に自動で再試行します）"
+                        )
+                        break
+                    else:
+                        self.log(
+                            f"[{account_id}] 自動削除スキップ (ID={mid} / {status_lbl}): {err} → 無限リトライ防止のため自動削除対象から除外しました"
+                        )
                 else:
                     # 失敗してもやり直しは1回まで（初回 + やり直し1回 = 計2回で停止）
                     failed_count += 1
@@ -1903,8 +1977,9 @@ class ApiAiSchedulerEngine:
         account_id: str,
         excel_path: str,
         ignore_disabled: bool = True,
+        include_permission_skipped: bool = True,
     ) -> Tuple[int, str]:
-        """削除待機時間をリセット(即時期限化)して対象ポストを今すぐ削除する"""
+        """削除待機時間をリセット(即時期限化)して対象ポスト（削除不可(権限)含む）を今すぐ削除する"""
         if self.is_safety_paused(account_id):
             st = self.get_state(account_id)
             until_s = st.safety_paused_until.strftime("%m/%d %H:%M") if st.safety_paused_until else "-"
@@ -1914,9 +1989,18 @@ class ApiAiSchedulerEngine:
 
         cfg = load_apiai_config(excel_path, account_id)
         del_cfg = load_auto_delete_config(excel_path)
-        self.sync_account_from_excel(account_id, excel_path, cfg=cfg, del_cfg=del_cfg)
-
         st = self.get_state(account_id)
+        if include_permission_skipped:
+            with self._lock:
+                st.perm_delete_failed_token_fp = ""
+        self.sync_account_from_excel(
+            account_id,
+            excel_path,
+            cfg=cfg,
+            del_cfg=del_cfg,
+            include_permission_skipped=include_permission_skipped,
+        )
+
         now_str = datetime.now().strftime(DT_FMT)
         reset_map: Dict[str, str] = {}
         with self._lock:
@@ -1945,6 +2029,7 @@ class ApiAiSchedulerEngine:
             silent=False,
             force_due_now=True,
             ignore_enabled=ignore_disabled,
+            include_permission_skipped=include_permission_skipped,
         )
 
     def reset_all_waits_and_execute(

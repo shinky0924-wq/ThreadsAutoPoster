@@ -100,6 +100,8 @@ class ApiAiAccountConfig:
     access_token: str = ""
     user_id: str = ""
     app_secret: str = ""
+    threads_app_id: str = ""
+    oauth_redirect_uri: str = "https://oauth.pstmn.io/v1/callback"
     reply_control: str = "everyone"
     token_updated_at: str = ""
     token_refresh_days: int = 30
@@ -128,6 +130,24 @@ class AutoDeleteConfig:
 
 def _norm(val) -> str:
     return str(val or "").strip()
+
+
+def _norm_id_str(val) -> str:
+    """Excelが16桁IDを数値(float)で保持した場合も指数表記や.0なしで正確な文字列IDに戻す"""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return ""
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        if val.is_integer():
+            return str(int(val))
+        return str(val).strip()
+    s = str(val).strip()
+    if s.endswith(".0") and s[:-2].isdigit():
+        return s[:-2]
+    return s
 
 
 def _is_enabled_str(val) -> bool:
@@ -381,7 +401,7 @@ def _read_history_rows_from_ws(ws, hdr_row: int) -> List[Dict[str, str]]:
         if is_8col:
             theme_v = _norm(ws.cell(row=row_idx, column=2).value)
             txt_v = _norm(ws.cell(row=row_idx, column=3).value)
-            raw_mid = _norm(ws.cell(row=row_idx, column=4).value)
+            raw_mid = _norm_id_str(ws.cell(row=row_idx, column=4).value)
             mid_v = raw_mid.split(" ", 1)[0].split("(", 1)[0].strip()
             st_v = _norm(ws.cell(row=row_idx, column=5).value)
             dt_url = _norm(ws.cell(row=row_idx, column=6).value)
@@ -394,7 +414,7 @@ def _read_history_rows_from_ws(ws, hdr_row: int) -> List[Dict[str, str]]:
                 url_v = "http" + parts[1].strip()
         elif is_web_5col:
             txt_v = _norm(ws.cell(row=row_idx, column=2).value)
-            raw_mid = _norm(ws.cell(row=row_idx, column=3).value)
+            raw_mid = _norm_id_str(ws.cell(row=row_idx, column=3).value)
             mid_v = raw_mid.split(" ", 1)[0].split("(", 1)[0].strip()
             st_v = _norm(ws.cell(row=row_idx, column=4).value)
             dt_url = _norm(ws.cell(row=row_idx, column=5).value)
@@ -405,7 +425,7 @@ def _read_history_rows_from_ws(ws, hdr_row: int) -> List[Dict[str, str]]:
                 url_v = "http" + parts[1].strip()
         else:
             dt_v = _norm(ws.cell(row=row_idx, column=1).value)
-            mid_v = _norm(ws.cell(row=row_idx, column=2).value)
+            mid_v = _norm_id_str(ws.cell(row=row_idx, column=2).value)
             raw_mid = mid_v
             txt_v = _norm(ws.cell(row=row_idx, column=3).value)
             st_v = _norm(ws.cell(row=row_idx, column=4).value)
@@ -500,7 +520,7 @@ def load_apiai_config(excel_path: str, account_id: str = "") -> ApiAiAccountConf
                 cfg.ai_retry_count = 2
 
             cfg.access_token = _norm(ws["A8"].value)
-            cfg.user_id = _norm(ws["B8"].value)
+            cfg.user_id = _norm_id_str(ws["B8"].value)
             cfg.app_secret = _norm(ws["C8"].value)
             d7_hdr = _norm(ws["D7"].value)
             d8_val = ws["D8"].value
@@ -520,6 +540,8 @@ def load_apiai_config(excel_path: str, account_id: str = "") -> ApiAiAccountConf
                 cfg.token_refresh_days = 30
 
             cfg.token_updated_at = _norm(ws["E8"].value)
+            cfg.threads_app_id = _norm_id_str(ws["F8"].value)
+            cfg.oauth_redirect_uri = _norm(ws["G8"].value) or "https://oauth.pstmn.io/v1/callback"
             cfg.topic = _norm(ws["B9"].value)
 
             hist_hdr_row = _find_legacy_history_header_row(ws)
@@ -764,7 +786,11 @@ def _enforce_account_settings_styles(ws) -> None:
 
     ws.row_dimensions[7].height = 28
     ws.row_dimensions[8].height = 30
-    for i in range(1, 6):
+    if not _norm(ws["F7"].value):
+        ws["F7"].value = "ThreadsアプリID (削除権限トークン取得用)"
+    if not _norm(ws["G7"].value):
+        ws["G7"].value = "リダイレクトURL (空欄=自動)"
+    for i in range(1, 8):
         c7 = ws.cell(row=7, column=i)
         c7.fill = teal_hdr
         c7.font = white_bold
@@ -774,9 +800,9 @@ def _enforce_account_settings_styles(ws) -> None:
         c8 = ws.cell(row=8, column=i)
         c8.fill = teal_val
         c8.border = border
-        c8.font = Font(name="Meiryo UI", size=10, bold=(i == 1), color="115E59")
-        c8.alignment = Alignment(horizontal="center" if i in (2, 4) else "left", vertical="center", wrap_text=True)
-        if i == 2:
+        c8.font = Font(name="Meiryo UI", size=10, bold=(i in (1, 6)), color="115E59")
+        c8.alignment = Alignment(horizontal="center" if i in (2, 4, 6) else "left", vertical="center", wrap_text=True)
+        if i in (2, 6):
             c8.number_format = "@"
 
     ws.row_dimensions[9].height = 28
@@ -1264,6 +1290,8 @@ def save_apiai_fields(excel_path: str, updates: Dict[str, object]) -> Tuple[bool
                 "app_secret": "C8",
                 "reply_control": "D8",
                 "token_updated_at": "E8",
+                "threads_app_id": "F8",
+                "oauth_redirect_uri": "G8",
                 "topic": "B9",
             }
             d7_hdr = _norm(ws["D7"].value)
@@ -1275,7 +1303,7 @@ def save_apiai_fields(excel_path: str, updates: Dict[str, object]) -> Tuple[bool
                     continue
                 if k in updates:
                     ws[coord].value = str(updates[k] if updates[k] is not None else "")
-                    if k == "user_id":
+                    if k in ("user_id", "threads_app_id"):
                         ws[coord].number_format = "@"
             if "enabled" in updates:
                 is_on = bool(updates["enabled"])
@@ -1446,7 +1474,7 @@ def mark_apiai_history_deleted(excel_path: str, media_id: str, deleted_at: str =
         updated = False
         target_mid = str(media_id).strip()
         for r in range(2, ws_log.max_row + 1):
-            c4 = _norm(ws_log.cell(row=r, column=4).value)
+            c4 = _norm_id_str(ws_log.cell(row=r, column=4).value)
             if target_mid and (c4 == target_mid or c4.startswith(target_mid + " ") or c4.startswith(target_mid + "(") or target_mid in c4):
                 c = ws_log.cell(row=r, column=5, value="削除済")
                 c.fill = PatternFill("solid", fgColor="F1F5F9")
@@ -1482,7 +1510,7 @@ def mark_apiai_history_delete_skipped(
         updated = False
         target_mid = str(media_id).strip()
         for r in range(2, ws_log.max_row + 1):
-            c4 = _norm(ws_log.cell(row=r, column=4).value)
+            c4 = _norm_id_str(ws_log.cell(row=r, column=4).value)
             if target_mid and (c4 == target_mid or c4.startswith(target_mid + " ") or c4.startswith(target_mid + "(") or target_mid in c4):
                 c = ws_log.cell(row=r, column=5, value=status_label)
                 c.fill = PatternFill("solid", fgColor="FEF3C7")
@@ -1522,7 +1550,7 @@ def update_apiai_history_scheduled_delete(
             st_val = _norm(ws_log.cell(row=r, column=5).value)
             if "削除済" in st_val:
                 continue
-            c4 = _norm(ws_log.cell(row=r, column=4).value)
+            c4 = _norm_id_str(ws_log.cell(row=r, column=4).value)
             mid = c4.split(" ", 1)[0].split("(", 1)[0].strip()
             new_sched = clean_map.get(mid)
             if new_sched is None:
@@ -1811,8 +1839,16 @@ def _populate_account_settings_sheet(ws) -> None:
     # Row 7-8: Threads Official API bar
     ws.row_dimensions[7].height = 28
     ws.row_dimensions[8].height = 30
-    r7_labels = ["Threadsアクセストークン (長期60日)", "ThreadsユーザーID (空欄=自動取得)", "Threads App Secret (任意・長期変換用)", "返信制御 (reply_control)", "トークン最終更新 / 備考"]
-    r8_vals = ["", "", "", "everyone", ""]
+    r7_labels = [
+        "Threadsアクセストークン (長期60日 / 認可URL貼付で自動変換)",
+        "ThreadsユーザーID (空欄=自動取得)",
+        "Threads App Secret (長期変換・OAuth用)",
+        "返信制御 (reply_control)",
+        "トークン最終更新 / 備考",
+        "ThreadsアプリID (削除権限トークン取得用)",
+        "リダイレクトURL (空欄=自動)",
+    ]
+    r8_vals = ["", "", "", "everyone", "", "", "https://oauth.pstmn.io/v1/callback"]
     for i, lbl in enumerate(r7_labels, 1):
         c = ws.cell(row=7, column=i, value=lbl)
         c.fill = teal_hdr
@@ -1823,13 +1859,16 @@ def _populate_account_settings_sheet(ws) -> None:
         c = ws.cell(row=8, column=i, value=val)
         c.fill = teal_val
         c.border = border
-        c.font = Font(name="Meiryo UI", size=10, bold=(i == 1), color="115E59")
-        c.alignment = Alignment(horizontal="center" if i in (2, 4) else "left", vertical="center", wrap_text=True)
+        c.font = Font(name="Meiryo UI", size=10, bold=(i in (1, 6)), color="115E59")
+        c.alignment = Alignment(horizontal="center" if i in (2, 4, 6) else "left", vertical="center", wrap_text=True)
+        if i in (2, 6):
+            c.number_format = "@"
 
     # Row 9: Topic Tag
     ws.row_dimensions[9].height = 28
     ws.merge_cells("B9:C9")
     ws.merge_cells("D9:E9")
+    ws.merge_cells("F9:G9")
     ws["A9"].value = "コミュニティまたはトピック"
     ws["A9"].fill = teal_hdr
     ws["A9"].font = white_bold
@@ -1838,7 +1877,10 @@ def _populate_account_settings_sheet(ws) -> None:
     ws["B9"].fill = teal_val
     ws["D9"].value = "Threads公式APIの topic_tag として付与（空欄時はトピックなし）"
     ws["D9"].font = Font(name="Meiryo UI", size=9, color="475569")
-    for col in range(1, 6):
+    ws["F9"].value = "※A8に認可後URL(?code=...)・C8にApp Secret・F8にアプリIDを入れて再読込すると自動で60日トークンへ変換"
+    ws["F9"].font = Font(name="Meiryo UI", size=8, color="0F766E")
+    ws["F9"].alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    for col in range(1, 8):
         ws.cell(row=9, column=col).border = border
 
 

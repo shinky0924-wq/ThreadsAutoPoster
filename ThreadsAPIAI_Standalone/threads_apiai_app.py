@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Dict, List, Optional, Tuple
@@ -39,7 +40,7 @@ from apiai_core.excel_store import (
 )
 from apiai_core.ai_window_bridge import cleanup_all_web_ai_processes
 from apiai_core.scheduler_engine import ApiAiSchedulerEngine
-from apiai_core.threads_api import ThreadsApiClient
+from apiai_core.threads_api import DEFAULT_OAUTH_REDIRECT_URI, ThreadsApiClient
 
 SETTINGS_FILE = os.path.join(BASE_DIR, "apiai_app_settings.json")
 DEFAULT_ACCOUNTS_DIR = os.path.join(BASE_DIR, "accounts")
@@ -60,6 +61,8 @@ class ThreadsApiAiApp:
         self.account_del_configs: Dict[str, AutoDeleteConfig] = {}
         self.selected_account_id: Optional[str] = None
         self._startup_logged_accounts: set = set()
+        self._attempted_oauth_codes: set = set()
+        self._oauth_exchange_inflight: set = set()
         self._ui_tick_after_id: Optional[str] = None
 
         self.scheduler = ApiAiSchedulerEngine(
@@ -288,6 +291,8 @@ class ThreadsApiAiApp:
             "access_token": tk.StringVar(),
             "user_id": tk.StringVar(),
             "app_secret": tk.StringVar(),
+            "threads_app_id": tk.StringVar(),
+            "oauth_redirect_uri": tk.StringVar(value=DEFAULT_OAUTH_REDIRECT_URI),
             "reply_control": tk.StringVar(value="everyone"),
             "ai_engine": tk.StringVar(value="duckai, gemini, pollinations"),
             "ai_model": tk.StringVar(),
@@ -310,26 +315,27 @@ class ThreadsApiAiApp:
         grid.columnconfigure(3, weight=2)
 
         def add_row(r: int, l1: str, k1: str, l2: str = "", k2: str = "", show1: str = "", show2: str = ""):
-            ttk.Label(grid, text=l1, style="Card.TLabel").grid(row=r, column=0, sticky=tk.W, padx=(0, 6), pady=3)
+            ttk.Label(grid, text=l1, style="Card.TLabel").grid(row=r, column=0, sticky=tk.W, padx=(0, 6), pady=2)
             e1 = tk.Entry(grid, textvariable=self.vars[k1], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT, show=show1)
-            e1.grid(row=r, column=1, sticky=tk.EW, padx=(0, 16), pady=3, ipady=3)
+            e1.grid(row=r, column=1, sticky=tk.EW, padx=(0, 16), pady=2, ipady=2)
             if l2 and k2:
-                ttk.Label(grid, text=l2, style="Card.TLabel").grid(row=r, column=2, sticky=tk.W, padx=(0, 6), pady=3)
+                ttk.Label(grid, text=l2, style="Card.TLabel").grid(row=r, column=2, sticky=tk.W, padx=(0, 6), pady=2)
                 e2 = tk.Entry(grid, textvariable=self.vars[k2], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT, show=show2)
-                e2.grid(row=r, column=3, sticky=tk.EW, pady=3, ipady=3)
+                e2.grid(row=r, column=3, sticky=tk.EW, pady=2, ipady=2)
 
-        add_row(0, "Threadsアクセストークン (A8)", "access_token", "ThreadsユーザーID (空欄=自動)", "user_id")
-        add_row(1, "Threads App Secret (任意・変換用)", "app_secret", "返信制御 (everyone等)", "reply_control", show1="*")
-        add_row(2, "AIエンジン (duckai, gemini等)", "ai_engine", "AI APIキー / URL (E4)", "ai_api_key_or_url")
-        add_row(3, "AIモデル名 (カンマ複数指定可)", "ai_model", "フォールバック候補 (空欄=自動)", "ai_fallback")
-        add_row(4, "実行時間帯 (例: 0:00-0:00)", "schedule_time", "ポスト間隔 (例: 120〜360分)", "interval_text")
-        add_row(5, "曜日 (例: 毎日 / 月,水,金)", "weekdays", "トピックタグ (任意)", "topic")
-        add_row(6, "1日の最大投稿数 (0=無制限)", "daily_post_limit", "長期トークン自動延長(日 / 0=OFF)", "token_refresh_days")
+        add_row(0, "Threadsアクセストークン (A8 / 認可URL可)", "access_token", "ThreadsユーザーID (B8 / 空欄=自動)", "user_id")
+        add_row(1, "Threads App Secret (C8)", "app_secret", "ThreadsアプリID (F8 / 削除権限取得用)", "threads_app_id", show1="*")
+        add_row(2, "リダイレクトURL (G8 / 空欄=自動)", "oauth_redirect_uri", "返信制御 (D8 / everyone等)", "reply_control")
+        add_row(3, "AIエンジン (duckai, gemini等)", "ai_engine", "AI APIキー / URL (E4)", "ai_api_key_or_url")
+        add_row(4, "AIモデル名 (カンマ複数指定可)", "ai_model", "フォールバック候補 (空欄=自動)", "ai_fallback")
+        add_row(5, "実行時間帯 (例: 0:00-0:00)", "schedule_time", "ポスト間隔 (例: 120〜360分)", "interval_text")
+        add_row(6, "曜日 (例: 毎日 / 月,水,金)", "weekdays", "トピックタグ (任意)", "topic")
+        add_row(7, "1日の最大投稿数 (0=無制限)", "daily_post_limit", "長期トークン自動延長(日 / 0=OFF)", "token_refresh_days")
 
-        # Row 7: AI失敗時リトライ回数 (F4) & AI専用ウィンドウ起動 ON/OFF (D4)
-        ttk.Label(grid, text="AI失敗時リトライ回数 (F4 / 超過で次モデルへ)", style="Card.TLabel").grid(row=7, column=0, sticky=tk.W, padx=(0, 6), pady=3)
+        # Row 8: AI失敗時リトライ回数 (F4) & AI専用ウィンドウ起動 ON/OFF (D4)
+        ttk.Label(grid, text="AI失敗時リトライ回数 (F4 / 超過で次モデルへ)", style="Card.TLabel").grid(row=8, column=0, sticky=tk.W, padx=(0, 6), pady=2)
         e_retry = tk.Entry(grid, textvariable=self.vars["ai_retry_count"], bg="#0f172a", fg="#f8fafc", insertbackground="#ffffff", relief=tk.FLAT)
-        e_retry.grid(row=7, column=1, sticky=tk.EW, padx=(0, 16), pady=3, ipady=3)
+        e_retry.grid(row=8, column=1, sticky=tk.EW, padx=(0, 16), pady=2, ipady=2)
 
         chk_win = tk.Checkbutton(
             grid,
@@ -342,10 +348,10 @@ class ThreadsApiAiApp:
             activeforeground="#fbbf24",
             font=("Meiryo UI", 9, "bold"),
         )
-        chk_win.grid(row=7, column=2, columnspan=2, sticky=tk.W, pady=3)
+        chk_win.grid(row=8, column=2, columnspan=2, sticky=tk.W, pady=2)
 
         bottom_row = ttk.Frame(parent, style="Card.TFrame")
-        bottom_row.pack(fill=tk.X, pady=(8, 0))
+        bottom_row.pack(fill=tk.X, pady=(6, 0))
 
         chk = tk.Checkbutton(
             bottom_row,
@@ -363,6 +369,7 @@ class ThreadsApiAiApp:
         ttk.Button(bottom_row, text="💾 この設定をExcelへ保存", style="Primary.TButton", command=self._on_save_settings).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(bottom_row, text="♻ 長期トークン期限延長 (60日更新)", command=self._on_refresh_token).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(bottom_row, text="🔄 短期→長期トークン変換", command=self._on_exchange_token).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(bottom_row, text="🌐 削除権限URLを開く", style="Accent.TButton", command=self._on_open_oauth_url).pack(side=tk.RIGHT, padx=(6, 0))
 
         ttk.Label(
             parent,
@@ -371,11 +378,11 @@ class ThreadsApiAiApp:
             background="#1e293b",
             font=("Meiryo UI", 8, "bold"),
             wraplength=1120,
-        ).pack(anchor=tk.W, pady=(6, 0))
+        ).pack(anchor=tk.W, pady=(5, 0))
 
         ttk.Label(
             parent,
-            text="※Excelは「アカウント設定 / AIプロンプト / 出力NGワード / 自動削除設定 / ログ」の5シート順で構成されます。「選択Excelを開く」から各シートを確認・編集できます。",
+            text="※削除権限付き60日トークン取得: Excelの F8(ThreadsアプリID) と C8(App Secret) を入力し、「🌐 削除権限URLを開く」で許可後のURL全体を A8 に貼って再読み込み/保存するだけで自動変換されます（curl不要）。",
             style="Muted.TLabel",
         ).pack(anchor=tk.W, pady=(2, 0))
 
@@ -585,6 +592,42 @@ class ThreadsApiAiApp:
         else:
             self._render_log_view()
 
+        # Excelの A8 に OAuth認可URL/コード が貼られていれば自動で60日トークンへ変換する
+        for acc_id, path in self.account_items:
+            cfg = self.account_configs.get(acc_id)
+            if cfg is None:
+                continue
+            raw_tok = str(cfg.access_token or "").strip()
+            if not ThreadsApiClient.is_oauth_code_or_url(raw_tok):
+                continue
+            app_id = str(cfg.threads_app_id or "").strip()
+            secret = str(cfg.app_secret or "").strip()
+            redir = str(cfg.oauth_redirect_uri or DEFAULT_OAUTH_REDIRECT_URI).strip() or DEFAULT_OAUTH_REDIRECT_URI
+            attempt_key = (acc_id, raw_tok, app_id, secret, redir)
+            if acc_id in self._oauth_exchange_inflight or attempt_key in self._attempted_oauth_codes:
+                continue
+            self._attempted_oauth_codes.add(attempt_key)
+            if app_id and secret:
+                self.scheduler.log(f"[{acc_id}] Excel(A8)のOAuth認可URL/コードを検知 → 削除権限付き60日トークンへ自動変換します...")
+                self._exchange_oauth_url_in_background(
+                    acc_id=acc_id,
+                    path=path,
+                    raw_code_or_url=raw_tok,
+                    app_id=app_id,
+                    secret=secret,
+                    redirect_uri=redir,
+                    interactive=False,
+                )
+            else:
+                missing = []
+                if not app_id:
+                    missing.append("F8(ThreadsアプリID)")
+                if not secret:
+                    missing.append("C8(Threads App Secret)")
+                self.scheduler.log(
+                    f"[{acc_id}] Excel(A8)にOAuth認可URLを検知しましたが、{' と '.join(missing)} が未入力のため変換待機中です。入力して「🔄 再読み込み」を押してください。"
+                )
+
     def _refresh_table_rows(self) -> None:
         prev_sel = self.selected_account_id
         current_ids = [acc_id for acc_id, _ in self.account_items if acc_id in self.account_configs]
@@ -611,12 +654,15 @@ class ThreadsApiAiApp:
                 next_theme_str = next_theme_str[:21] + "…"
 
             status_disp = self.scheduler.get_safety_pause_summary(acc_id, now=now) or st.status
+            tok_disp = "未設定"
+            if cfg.access_token:
+                tok_disp = "認可URL変換待" if ThreadsApiClient.is_oauth_code_or_url(cfg.access_token) else "設定済"
             vals = (
                 acc_id,
                 "有効" if cfg.enabled else "無効",
                 status_disp,
                 daily_str,
-                "設定済" if cfg.access_token else "未設定",
+                tok_disp,
                 cfg.ai_engine[:20],
                 next_post_str,
                 next_del_str,
@@ -686,6 +732,8 @@ class ThreadsApiAiApp:
         self.vars["access_token"].set(cfg.access_token)
         self.vars["user_id"].set(cfg.user_id)
         self.vars["app_secret"].set(cfg.app_secret)
+        self.vars["threads_app_id"].set(cfg.threads_app_id)
+        self.vars["oauth_redirect_uri"].set(cfg.oauth_redirect_uri or DEFAULT_OAUTH_REDIRECT_URI)
         self.vars["reply_control"].set(cfg.reply_control or "everyone")
         self.vars["ai_engine"].set(cfg.ai_engine)
         self.vars["ai_model"].set(cfg.ai_model)
@@ -789,6 +837,145 @@ class ThreadsApiAiApp:
         except Exception as e:
             messagebox.showerror("開けません", f"Excelを開けませんでした: {e}")
 
+    def _on_open_oauth_url(self) -> None:
+        pair = self._get_selected_pair()
+        if not pair:
+            return
+        acc_id, path = pair
+        app_id = str(self.vars["threads_app_id"].get()).strip()
+        redir = str(self.vars["oauth_redirect_uri"].get()).strip() or DEFAULT_OAUTH_REDIRECT_URI
+        if not app_id:
+            messagebox.showwarning(
+                "ThreadsアプリIDが未入力です",
+                "先に「ThreadsアプリID (F8)」を入力してください（Excelの F8 セルでも設定できます）。\n\n"
+                "※Meta開発者画面 ＞ ユースケース『Threads APIにアクセス』＞『設定』にある数字の『ThreadsアプリID』です。",
+            )
+            return
+        # 入力された F8 / G8 をExcelにも保存しておく
+        save_apiai_fields(path, {"threads_app_id": app_id, "oauth_redirect_uri": redir})
+        url = ThreadsApiClient.build_oauth_authorize_url(app_id, redir)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+        except Exception:
+            pass
+        try:
+            webbrowser.open(url)
+        except Exception as e:
+            self.scheduler.log(f"[{acc_id}] ブラウザ起動エラー: {e}")
+        self.scheduler.log(f"[{acc_id}] 削除権限付きOAuth認可URLをブラウザで開きました (AppID={app_id})")
+        messagebox.showinfo(
+            "ブラウザでThreads許可画面を開きました",
+            "ブラウザでThreadsの許可画面を開きました（URLはクリップボードにもコピー済みです）。\n\n"
+            "【次の手順（curl不要）】\n"
+            "1. ブラウザで『続行 / 許可』を押す\n"
+            "2. 画面が切り替わったら、ブラウザのアドレスバーのURL全体\n"
+            "   （https://oauth.pstmn.io/v1/callback?code=...#_）をコピー\n"
+            "3. Excelの A8（または画面のトークン欄）にそのまま貼り付けて\n"
+            "   『🔄 再読み込み』または『💾 この設定をExcelへ保存』を押す\n\n"
+            "→ 自動で削除権限付き60日トークンへ変換してExcelに保存します！",
+        )
+
+    def _exchange_oauth_url_in_background(
+        self,
+        acc_id: str,
+        path: str,
+        raw_code_or_url: str,
+        app_id: str,
+        secret: str,
+        redirect_uri: str,
+        interactive: bool = False,
+    ) -> None:
+        if acc_id in self._oauth_exchange_inflight:
+            return
+        self._oauth_exchange_inflight.add(acc_id)
+        redir = str(redirect_uri or DEFAULT_OAUTH_REDIRECT_URI).strip() or DEFAULT_OAUTH_REDIRECT_URI
+
+        def worker():
+            try:
+                ok, data, err = ThreadsApiClient.issue_long_lived_token_from_code(
+                    app_id=app_id,
+                    app_secret=secret,
+                    redirect_uri=redir,
+                    pasted_url_or_code=raw_code_or_url,
+                )
+            finally:
+                self._oauth_exchange_inflight.discard(acc_id)
+
+            if ok and data.get("access_token"):
+                new_tok = str(data["access_token"]).strip()
+                uid = str(data.get("user_id") or "").strip()
+                uname = str(data.get("username") or "").strip()
+                is_long = bool(data.get("is_long_lived"))
+                days = round(int(data.get("expires_in", 5184000)) / 86400, 1)
+                warning = str(data.get("warning") or "").strip()
+                stamp = (
+                    f"{datetime.now().strftime('%Y-%m-%d %H:%M')} OAuth削除権限付(約{days}日)"
+                    if is_long
+                    else f"{datetime.now().strftime('%Y-%m-%d %H:%M')} OAuth短期(削除権限付)"
+                )
+                save_payload = {
+                    "access_token": new_tok,
+                    "app_secret": secret,
+                    "threads_app_id": app_id,
+                    "oauth_redirect_uri": redir,
+                    "token_updated_at": stamp,
+                }
+                if uid:
+                    save_payload["user_id"] = uid
+                save_ok, save_err = save_apiai_fields(path, save_payload)
+                self.scheduler.record_token_refreshed(acc_id, new_tok)
+                st = self.scheduler.get_state(acc_id)
+                if st.safety_pause_category in ("auth", "permission", "retry_limit"):
+                    self.scheduler.clear_safety_pause(acc_id, manual=False, note="削除権限付きOAuthトークン自動取得")
+                user_disp = f"@{uname} (ID: {uid})" if uname else (f"ID: {uid}" if uid else "")
+                self.scheduler.log(
+                    f"[{acc_id}] 削除権限付き60日トークンを自動取得しExcel(A8)へ保存しました {user_disp} / 有効約{days}日"
+                )
+                if not save_ok:
+                    self.scheduler.log(f"[{acc_id}] ※Excel保存警告: {save_err}")
+
+                def on_done_ui():
+                    self.reload_accounts()
+                    cfg_after = self.account_configs.get(acc_id)
+                    failed_after = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=cfg_after)
+                    warn_note = f"\n\n※注意: {warning}" if warning else ""
+                    save_note = f"\n\n※Excel保存エラー: {save_err}（Excelが開いている場合は閉じてから再保存してください）" if not save_ok else ""
+                    base_msg = (
+                        f"アカウント「{acc_id}」の削除権限（threads_delete）付き60日トークンを自動取得し、"
+                        f"Excelの A8 へ保存しました！\n\n"
+                        f"・アカウント: {user_disp or acc_id}\n"
+                        f"・有効期間: 約{days}日{warn_note}{save_note}"
+                    )
+                    if failed_after:
+                        if messagebox.askyesno(
+                            "削除権限付きトークン自動取得完了",
+                            f"{base_msg}\n\n"
+                            f"過去に『削除不可(権限) / 削除失敗』となった投稿が {len(failed_after)} 件あります。\n"
+                            f"今すぐこれらを再チェックして削除しますか？",
+                        ):
+                            self._run_recheck_failed_deletes_worker(acc_id, path)
+                    else:
+                        messagebox.showinfo("削除権限付きトークン自動取得完了", base_msg)
+
+                self.root.after(0, on_done_ui)
+            else:
+                self.scheduler.log(f"[{acc_id}] OAuth認可URL/コードからのトークン自動変換失敗: {err}")
+                self.root.after(
+                    0,
+                    lambda: (
+                        self.reload_accounts(),
+                        messagebox.showerror(
+                            "OAuthトークン自動変換失敗",
+                            f"[{acc_id}] 認可URL/コードから削除権限付きトークンへの変換に失敗しました。\n\n"
+                            f"{err}\n\n"
+                            f"※認可コードは1回限り・短時間で失効するため、「🌐 削除権限URLを開く」から新しく取得したURLを貼り直してお試しください。",
+                        ),
+                    ),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _on_save_settings(self) -> None:
         pair = self._get_selected_pair()
         if not pair:
@@ -797,6 +984,11 @@ class ThreadsApiAiApp:
         prev_cfg = self.account_configs.get(acc_id)
         new_tok = str(self.vars["access_token"].get()).strip()
         new_uid = str(self.vars["user_id"].get()).strip()
+        app_secret = str(self.vars["app_secret"].get()).strip()
+        threads_app_id = str(self.vars["threads_app_id"].get()).strip()
+        oauth_redirect_uri = str(self.vars["oauth_redirect_uri"].get()).strip() or DEFAULT_OAUTH_REDIRECT_URI
+        is_oauth_input = ThreadsApiClient.is_oauth_code_or_url(new_tok)
+
         # アクセストークンを別アカウントへ差し替えた際、古いユーザーIDが残っていたら自動クリア（次回自動取得）
         if prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token and new_uid and new_uid == prev_cfg.user_id:
             new_uid = ""
@@ -806,7 +998,9 @@ class ThreadsApiAiApp:
             "enabled": bool(self.vars["enabled"].get()),
             "access_token": new_tok,
             "user_id": new_uid,
-            "app_secret": str(self.vars["app_secret"].get()).strip(),
+            "app_secret": app_secret,
+            "threads_app_id": threads_app_id,
+            "oauth_redirect_uri": oauth_redirect_uri,
             "reply_control": str(self.vars["reply_control"].get()).strip() or "everyone",
             "ai_engine": str(self.vars["ai_engine"].get()).strip() or "duckai, gemini, pollinations",
             "ai_model": str(self.vars["ai_model"].get()).strip(),
@@ -823,6 +1017,32 @@ class ThreadsApiAiApp:
         }
         ok, msg = save_apiai_fields(path, updates)
         if ok:
+            if is_oauth_input:
+                attempt_key = (acc_id, new_tok, threads_app_id, app_secret, oauth_redirect_uri)
+                self._attempted_oauth_codes.add(attempt_key)
+                self.reload_accounts()
+                self.scheduler.log(f"[{acc_id}] 設定をExcelへ保存しました（OAuth認可URLを検知）")
+                if threads_app_id and app_secret:
+                    self._exchange_oauth_url_in_background(
+                        acc_id=acc_id,
+                        path=path,
+                        raw_code_or_url=new_tok,
+                        app_id=threads_app_id,
+                        secret=app_secret,
+                        redirect_uri=oauth_redirect_uri,
+                        interactive=True,
+                    )
+                else:
+                    messagebox.showwarning(
+                        "自動変換に必要な項目が不足しています",
+                        f"{acc_id} の設定を保存しました。\n\n"
+                        "トークン欄 (A8) にOAuth認可URLが入っていますが、60日トークンへ自動変換するには\n"
+                        "・ThreadsアプリID (F8)\n"
+                        "・Threads App Secret (C8)\n"
+                        "の両方の入力が必要です。入力後に再度保存してください。",
+                    )
+                return
+
             token_changed = bool(prev_cfg and new_tok and prev_cfg.access_token and new_tok != prev_cfg.access_token)
             if token_changed:
                 st = self.scheduler.get_state(acc_id)
@@ -853,6 +1073,20 @@ class ThreadsApiAiApp:
         if not tok:
             messagebox.showwarning("未入力", "Threadsアクセストークンを入力してください。")
             return
+        if ThreadsApiClient.is_oauth_code_or_url(tok):
+            app_id = str(self.vars["threads_app_id"].get()).strip()
+            sec = str(self.vars["app_secret"].get()).strip()
+            redir = str(self.vars["oauth_redirect_uri"].get()).strip() or DEFAULT_OAUTH_REDIRECT_URI
+            if app_id and sec:
+                self._attempted_oauth_codes.add((acc_id, tok, app_id, sec, redir))
+                self._exchange_oauth_url_in_background(acc_id, path, tok, app_id, sec, redir, interactive=True)
+            else:
+                messagebox.showwarning(
+                    "OAuth認可URLを検知しました",
+                    "A8（トークン欄）に認可URLが入っています。\n"
+                    "「ThreadsアプリID (F8)」と「Threads App Secret (C8)」を入力してからもう一度押すと、自動で60日トークンへ変換します。",
+                )
+            return
 
         def worker():
             ok, data, err = ThreadsApiClient.get_me(tok)
@@ -880,8 +1114,25 @@ class ThreadsApiAiApp:
         acc_id, path = pair
         tok = str(self.vars["access_token"].get()).strip()
         sec = str(self.vars["app_secret"].get()).strip()
+        app_id = str(self.vars["threads_app_id"].get()).strip()
+        redir = str(self.vars["oauth_redirect_uri"].get()).strip() or DEFAULT_OAUTH_REDIRECT_URI
+
+        if ThreadsApiClient.is_oauth_code_or_url(tok):
+            if not app_id or not sec:
+                messagebox.showwarning(
+                    "入力不足",
+                    "OAuth認可URL/コードから60日トークンへ変換するには、\n"
+                    "・ThreadsアプリID (F8)\n"
+                    "・Threads App Secret (C8)\n"
+                    "の両方を入力してください。",
+                )
+                return
+            self._attempted_oauth_codes.add((acc_id, tok, app_id, sec, redir))
+            self._exchange_oauth_url_in_background(acc_id, path, tok, app_id, sec, redir, interactive=True)
+            return
+
         if not tok or not sec:
-            messagebox.showwarning("入力不足", "短期トークンと Threads App Secret の両方を入力してください。")
+            messagebox.showwarning("入力不足", "短期トークン（または認可URL）と Threads App Secret の両方を入力してください。")
             return
 
         def worker():
@@ -978,30 +1229,38 @@ class ThreadsApiAiApp:
         cfg = self.account_configs.get(acc_id)
         del_cfg = self.account_del_configs.get(acc_id)
         _, pending_cnt = self.scheduler.get_next_delete_summary(acc_id, del_cfg=del_cfg)
-        if pending_cnt == 0:
-            failed_items = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=cfg)
-            if failed_items:
-                if messagebox.askyesno(
-                    "削除不可・失敗の再チェック確認",
-                    f"アカウント「{acc_id}」に通常の削除待機はありませんが、\n"
-                    f"過去に『削除不可・削除失敗』となった投稿が {len(failed_items)} 件あります。\n\n"
-                    f"これらを再チェックしてThreads公式APIで再削除しますか？",
-                ):
-                    self._run_recheck_failed_deletes_worker(acc_id, path)
-                return
+        failed_items = self.scheduler.get_failed_deletes_for_account(acc_id, path, cfg=cfg)
+        perm_failed_cnt = sum(1 for x in failed_items if "権限" in str(x.get("status") or ""))
+        if pending_cnt == 0 and not failed_items:
             messagebox.showinfo("削除対象なし", f"アカウント「{acc_id}」に削除待機中の投稿はありません。")
             return
+        if pending_cnt == 0 and failed_items:
+            if messagebox.askyesno(
+                "削除不可・失敗の再チェック確認",
+                f"アカウント「{acc_id}」に通常の削除待機はありませんが、\n"
+                f"過去に『削除不可・削除失敗』となった投稿が {len(failed_items)} 件あります。\n\n"
+                f"これらを再チェックしてThreads公式APIで再削除しますか？",
+            ):
+                self._run_recheck_failed_deletes_worker(acc_id, path)
+            return
         note = ""
+        if perm_failed_cnt > 0:
+            note += f"\n（※過去の『削除不可(権限)』{perm_failed_cnt} 件もあわせて再削除チェックします）"
         if del_cfg and not del_cfg.enabled:
-            note = "\n（※Excelの自動削除設定はOFFですが、リセット操作により即時削除します）"
+            note += "\n（※Excelの自動削除設定はOFFですが、リセット操作により即時削除します）"
         if not messagebox.askyesno(
             "削除待機リセット（即時削除）",
-            f"アカウント「{acc_id}」の削除待機時間をリセットし、削除待機中の投稿 {pending_cnt} 件を今すぐThreads公式APIから削除しますか？{note}",
+            f"アカウント「{acc_id}」の削除待機時間をリセットし、削除対象の投稿を今すぐThreads公式APIから削除しますか？{note}",
         ):
             return
 
         def worker():
-            cnt, msg = self.scheduler.reset_delete_wait_and_execute(acc_id, path, ignore_disabled=True)
+            cnt, msg = self.scheduler.reset_delete_wait_and_execute(
+                acc_id,
+                path,
+                ignore_disabled=True,
+                include_permission_skipped=True,
+            )
             self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("即時削除完了", msg)))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1166,7 +1425,12 @@ class ThreadsApiAiApp:
         acc_id, path = pair
 
         def worker():
-            cnt, msg = self.scheduler.run_auto_delete_for_account(acc_id, path, silent=False)
+            cnt, msg = self.scheduler.run_auto_delete_for_account(
+                acc_id,
+                path,
+                silent=False,
+                include_permission_skipped=True,
+            )
             self.root.after(0, lambda: (self.reload_accounts(), messagebox.showinfo("自動削除チェック完了", msg)))
 
         threading.Thread(target=worker, daemon=True).start()
